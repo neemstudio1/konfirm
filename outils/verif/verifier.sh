@@ -36,7 +36,7 @@ lancer() { # nom, dossier, commande…
   TACHES[$nom]=$!
 }
 
-lancer gitleaks "$SOURCE" gitleaks dir . --config .gitleaks.toml --redact --no-banner
+lancer gitleaks "$SOURCE" gitleaks dir . --config .gitleaks.toml --redact --no-banner --no-color --verbose
 lancer fichiers-env "$SOURCE" fichiers_env
 lancer ruff /travail ruff check --no-cache
 lancer ruff-format /travail ruff format --check --no-cache
