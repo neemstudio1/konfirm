@@ -111,6 +111,8 @@ Ordre chronologique. Ces décisions sont **acquises** : ne les remets pas en cau
 | 9 déc. | Règles anti-empilement des actions (section 3.6) | Le tableau ne doit pas devenir une poubelle |
 | 9 déc. | **Kolis**, assistant IA flottant (mascotte colis), coach e-commerce COD | Questions rapides partout |
 | 19 déc. | Backend en **Python** (FastAPI, Procrastinate) au lieu de Node ; tout tourne dans **Docker** ; Supabase (base et connexion) et Brevo (e-mails) restent en ligne ; contrôles qualité en local | Une seule commande pour démarrer, pas de Redis, pas de CI distante |
+| 20 déc. | Paiement des abonnements par **Chariow** (au lieu de Stripe, CinetPay ou FedaPay) | Choix du dev associé |
+| 20 déc. | **Pas d'app Shopify publique** (M15 supprimé) : une simple connexion de la boutique (OAuth) remplace le webhook manuel. Pas de formulaire COD Konfirm ni de Shopify Billing. Stock mis à jour sur la boutique par l'API. Commandes incomplètes et événements vers Meta passent en phase 2 | Choix du dev associé : moins de travail, pas de relecture App Store |
 | En attente | Organisation agences / livreurs maison par pays | Idriss doit la préciser : **ne pas coder M7 avant** |
 
 ---
@@ -306,7 +308,7 @@ Référence : le prototype publié, et `prototype/source/src/index.css`, `tailwi
 | E-mails | Brevo : API pour Python (`konfirm_api.emails.envoyer_email`, seul point d'envoi), SMTP pour Supabase Auth |
 | IA | API Anthropic (Claude) : modèle rapide pour classer, modèle plus fort pour Kolis |
 | WhatsApp | adaptateur `qr` (WasenderAPI) puis adaptateur `cloud` (API Meta) |
-| Paiement | Stripe, CinetPay ou FedaPay, Shopify Billing (choix à confirmer, voir section 11) |
+| Paiement | Chariow pour les abonnements |
 | Exécution et livraison | Docker : `docker compose up` en local, images `prod` pour la mise en ligne |
 | Qualité | En local : ruff, mypy, pytest, ESLint, Prettier, tsc, Vitest, gitleaks. Sentry, Codex |
 
@@ -322,7 +324,7 @@ docs/               cahier des charges, schema.sql
 prototype/          prototype (lecture seule, référence) : le code est dans prototype/source/
 ```
 
-L'app Shopify (M15) et les adaptateurs externes auront leur dossier quand leur module commencera.
+Les adaptateurs externes auront leur dossier quand leur module commencera.
 
 **Règles propres à cette pile**
 - Le web ne calcule aucun chiffre métier : il affiche ce que l'API renvoie.
@@ -358,7 +360,7 @@ Le schéma de départ complet est dans `docs/schema.sql` : 68 tables en 10 domai
 3. L'historique Shopify importé est stocké déjà agrégé (`historique_commandes_jour` : fiche × jour × commandes).
 
 **Origine de chaque donnée.**
-- **Shopify** : commandes, historique, produits inconnus, commandes incomplètes (app).
+- **Shopify** : commandes, historique, produits inconnus.
 - **WhatsApp** : messages, positions, vocaux, STOP.
 - **Agent IA** : intention, statut proposé, confiance, motif.
 - **Saisie** :
@@ -394,7 +396,8 @@ Il est dans `prototype/source/` : Vite + React + TypeScript + Tailwind, données
 | `/conversations` | pages/Conversations.tsx | M4 |
 | `/whatsapp`, `/whatsapp/copilote` | pages/WhatsApp.tsx, pages/Copilot.tsx | M4, M13 |
 | `/agent` | pages/Agent.tsx | M5 |
-| `/relances`, `/formulaires` | pages/Relances.tsx, pages/Abandoned.tsx | M6 |
+| `/relances` | pages/Relances.tsx | M6 |
+| `/formulaires` | pages/Abandoned.tsx | phase 2 |
 | `/livraisons`, `/agences` | pages/Deliveries.tsx, pages/Agencies.tsx | M7 |
 | `/tests`, `/tests/winrate`, `/produits`, `/produits/:id`, `/matrice` | pages/Tests.tsx, pages/Products.tsx, pages/ProductCard.tsx | M8 |
 | `/stock`, `/expeditions`, `/stock/reappro`, `/transitaires` | pages/Stock.tsx, pages/Shipments.tsx, pages/Forwarders.tsx | M9, M2 |
@@ -436,17 +439,17 @@ Les modules s'enchaînent dans cet ordre. Chacun se termine par son critère « 
 **Calendrier**
 | Lot | Modules | Semaines | Jours-personne | Jalon |
 |---|---|---|---|---|
-| 1 Fondations | M0, M1, M2, M3 | S1 à S5 | 27 | J1 |
+| 1 Fondations | M0, M1, M2, M3 | S1 à S5 | 29 | J1 |
 | 2 Confirmation | M4, M5, M6 | S6 à S9 | 25 | J2 |
 | 3 Opérations | M7, M8, M9 | S10 à S13 | 24 | J3 |
 | 4 Chiffres et argent | M10, M11 | S14 à S16 | 16 | J4 |
 | 5 Pilotage et IA | M12, M13, M14 | S17 à S19 | 23 | J5 |
-| 6 Shopify et abonnements | M15, M16 | S16 à S21 | 22 | J6 |
+| 6 Abonnements | M16 | S20 à S21 | 7 | J6 |
 | 7 Lancement | M17 | S22 à S23 | 10 | J7 |
 
 À lancer en semaine 1, hors code :
 - vérification d'entreprise Meta ;
-- compte Shopify Partners, avec la demande d'accès aux données client ;
+- compte Shopify Partners (app de connexion et boutique de test), avec la demande d'accès aux données client ;
 - comptes au nom de la société ;
 - jeu de 200 conversations réelles anonymisées ;
 - tableur hebdomadaire actuel (recette des finances).
@@ -502,8 +505,9 @@ Les modules s'enchaînent dans cet ordre. Chacun se termine par son critère « 
 
 ---
 
-### M3 · Commandes Shopify et clients (10 j)
+### M3 · Commandes Shopify et clients (12 j)
 **Étapes**
+0. Connexion de la boutique : bouton « Connecter ma boutique » (OAuth Shopify, app non publiée sur l'App Store). Le jeton d'accès est chiffré en base et n'est jamais renvoyé au web. Konfirm pose lui-même ses webhooks (commandes, désinstallation, plus les webhooks RGPD si Shopify les exige). Droits demandés : le strict nécessaire (commandes, produits, stock). Le webhook collé à la main reste possible en secours.
 1. Route `POST /webhooks/shopify/:boutique` : vérifie la signature HMAC, refuse si elle est fausse, dédoublonne par (boutique, id Shopify) et met en file.
 2. Worker « ingestion » :
    - trouve le pays (ordre de la section 3.7) et la fiche (via `ids_shopify`) ;
@@ -572,9 +576,8 @@ Les modules s'enchaînent dans cet ordre. Chacun se termine par son critère « 
    - veille de livraison ;
    - absent ou refus à la porte (nouvelle date) ;
    - retour en stock (liste d'attente) ;
-   - commande incomplète (quand l'app existe).
 4. Raisons de perte ; tableau « argent récupéré » (commandes récupérées × montant, et leur taux de livraison).
-5. Écrans Relances WhatsApp et Formulaires abandonnés.
+5. Écran Relances WhatsApp.
 
 **Peut glisser après l'ouverture** : contre-offres dans la marge, test A/B des messages, notes vocales en langues locales.
 
@@ -616,7 +619,8 @@ Les modules s'enchaînent dans cet ordre. Chacun se termine par son critère « 
 2. Service `receptionner` : transit recalculé sur le poids réel, mouvement « Coût de transit », `mouvements_stock` + unités saines, fiche En vente, liste d'attente prévenue.
 3. Stock disponible = somme de `mouvements_stock` (vue) ; il ne doit jamais devenir négatif (contrainte + test).
 4. Statuts À recommander et En rupture ; retards calculés chaque nuit.
-5. Écrans Stock, Achats et expéditions (cartes et lignes), Planificateur de réappro.
+5. Synchronisation du stock disponible vers la boutique (API Shopify, toutes les 5 min, par produit lié). La réservation des produits en test ou en rupture reste faite par l'agent sur WhatsApp.
+6. Écrans Stock, Achats et expéditions (cartes et lignes), Planificateur de réappro.
 
 **Fini quand** : une réception met à jour le stock et la trésorerie une seule fois, et un retard s'affiche tout seul.
 
@@ -716,19 +720,8 @@ Les modules s'enchaînent dans cet ordre. Chacun se termine par son critère « 
 
 ---
 
-### M15 · App Shopify Konfirm COD (15 j, en parallèle à partir de S16)
-**Étapes**
-1. App publique : OAuth, webhooks obligatoires (désinstallation, RGPD), Shopify Billing.
-2. Extension de thème :
-   - formulaire COD avec offres, upsell et downsell ;
-   - anti-fraude : OTP, numéros bloqués, limites ;
-   - capture du téléphone dès qu'il est saisi, pour les commandes incomplètes.
-3. Liens produits ↔ fiches Konfirm ; synchronisation du stock toutes les 5 min ; **mode réservation** (« Je réserve · paiement à la livraison ») si le produit est en test ou en rupture.
-4. Pixels et API Conversions de Meta : événements « confirmée » puis « livrée », avec la vraie valeur et le téléphone haché.
-5. Bascule : l'app remplace le webhook manuel de la boutique sans rien changer au reste.
-6. Fiche de l'App Store, captures, politique de confidentialité ; soumission.
-
-**Fini quand** : l'app fonctionne sur 2 thèmes et elle est soumise.
+### M15 · Supprimé le 20 déc.
+Pas d'app Shopify publique. La connexion de la boutique est dans M3, la synchro du stock dans M9 ; le reste est en phase 2 (section 10.3).
 
 ---
 
@@ -736,7 +729,7 @@ Les modules s'enchaînent dans cet ordre. Chacun se termine par son critère « 
 **Étapes**
 1. Site vitrine (tarifs, inscription), dans la même DA.
 2. Forfaits Starter, Pro, Scale et Business (prix à fixer), avec leurs limites (boutiques, numéros, commandes par mois).
-3. Paiement Stripe (carte) et CinetPay ou FedaPay (Mobile Money) ; webhooks ; paiement refusé → accès en lecture seule, puis coupé.
+3. Paiement par Chariow (carte et Mobile Money) ; webhooks ; paiement refusé → accès en lecture seule, puis coupé.
 4. Assistant de démarrage :
    - cocher les marchés ;
    - connecter les boutiques ;
@@ -813,9 +806,9 @@ M3 · Webhook Shopify
 
 ### 10.1 Avant l'ouverture
 - [ ] Vérification d'entreprise Meta obtenue ; numéros sur l'API officielle, ou plan de secours sur QR.
-- [ ] App Shopify approuvée (sinon : ouverture avec le webhook manuel).
+- [ ] Accès aux données clients accordé par Shopify, et accès à plus de 60 jours de commandes pour l'import de l'historique.
 - [ ] CGU, CGV, confidentialité, mentions légales.
-- [ ] Paiements en mode production (Stripe, Mobile Money).
+- [ ] Paiements Chariow en mode production.
 - [ ] Monitoring (Sentry, alertes de files bloquées, coût IA par jour).
 - [ ] Sauvegarde restaurée avec succès au moins une fois.
 
@@ -841,6 +834,8 @@ M3 · Webhook Shopify
 - Menu en 5 espaces.
 - Contre-offres dans la marge, test A/B des messages, notes vocales en langues locales.
 - Lecture des fichiers Excel ou PDF des agences.
+- Commandes incomplètes et formulaires abandonnés (selon ce que l'app formulaire COD du client permet de récupérer ; les paniers abandonnés de la caisse Shopify se lisent par l'API).
+- Événements « confirmée » et « livrée » envoyés à Meta (API Conversions), avec la vraie valeur et le téléphone haché.
 
 ---
 
@@ -848,13 +843,12 @@ M3 · Webhook Shopify
 | Sujet | Défaut provisoire | Qui tranche |
 |---|---|---|
 | Organisation agences / livreurs maison par pays | — (M7 bloqué) | Idriss |
-| Prix des forfaits, facturation de l'app Shopify | — | Idriss |
+| Prix des forfaits | — | Idriss |
 | Justesse visée de l'agent | 90 % | Idriss |
 | Semaine mer → mar pour tous, ou réglable | mer → mar, réglable par organisation | Idriss |
 | Taux de change (MA, KE, CD, ZM, GN) | taux fixe saisi | Idriss + dev |
 | Stockage et frais mensuels des agences dans le bénéfice | affichés, non déduits | Idriss |
 | Poids des 7 volets du score de santé | égaux | Idriss |
-| Prestataire de paiement : Stripe, CinetPay, FedaPay ou Chariot (cité le 19 déc.) | — | Dev |
 | Nom et mascotte de l'assistant | Kolis | Idriss |
 | Fournisseur de transcription | — | Dev |
 
