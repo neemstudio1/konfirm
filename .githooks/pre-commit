@@ -1,0 +1,7 @@
+#!/bin/sh
+# Refuse l'enregistrement si un contrôle est rouge. Ne jamais contourner avec --no-verify.
+# Avec « git commit -a », Git prépare un index temporaire : on transmet celui-là.
+index="${GIT_INDEX_FILE:-.git/index}"
+export MSYS_NO_PATHCONV=1
+exec docker compose run --rm --build --quiet-build -T \
+  -e GIT_INDEX_FILE="/depot/.git/${index##*.git/}" verif bash /usr/local/bin/verifier --index

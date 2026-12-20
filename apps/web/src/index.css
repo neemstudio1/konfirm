@@ -1,0 +1,79 @@
+@import '@fontsource-variable/inter';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: 243 246 251;
+  --surface: 255 255 255;
+  --surface2: 246 248 252;
+  --line: 226 232 241;
+  --ink: 11 21 38;
+  --muted: 86 102 126;
+  --brand: 29 95 214;
+  --brandink: 29 95 214;
+  --brandsoft: 231 239 252;
+  --accent: 150 106 0;
+  --accentsoft: 255 245 209;
+  --side: 10 17 46;
+  --navy: 10 17 46;
+  --h0: 237 241 247;
+  --h1: 211 226 247;
+  --h2: 156 192 238;
+  --h3: 79 141 224;
+  --h4: 29 95 214;
+  --h5: 11 58 140;
+  --shadow: 0 1px 2px rgba(15, 30, 60, 0.04);
+  --c1: 44 71 168;
+  --c2: 10 143 159;
+  --c3: 176 125 0;
+  --pos: 21 128 61;
+  --neg: 200 40 40;
+  --warn: 194 84 12;
+  --info: 37 99 235;
+  --gold: 255 194 26;
+  --goldink: 13 20 52;
+  --goldsoft: 255 245 209;
+}
+.dark {
+  --bg: 6 10 19;
+  --surface: 12 19 33;
+  --surface2: 17 27 45;
+  --line: 27 38 58;
+  --ink: 230 237 248;
+  --muted: 148 164 189;
+  --brand: 37 99 235;
+  --brandink: 127 176 255;
+  --brandsoft: 20 40 74;
+  --accent: 247 199 70;
+  --accentsoft: 52 42 12;
+  --side: 11 18 46;
+  --navy: 44 60 108;
+  --h0: 17 26 43;
+  --h1: 22 48 90;
+  --h2: 29 74 143;
+  --h3: 47 111 214;
+  --h4: 92 155 255;
+  --h5: 181 211 255;
+  --shadow: none;
+  --c1: 117 144 245;
+  --c2: 31 166 168;
+  --c3: 196 149 26;
+  --pos: 74 222 128;
+  --neg: 248 113 113;
+  --warn: 251 146 60;
+  --info: 125 170 255;
+  --gold: 250 199 52;
+  --goldink: 13 20 52;
+  --goldsoft: 52 42 12;
+}
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  @apply bg-bg text-ink font-sans antialiased;
+  font-size: 14px;
+}

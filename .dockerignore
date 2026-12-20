@@ -1,0 +1,12 @@
+# On n'envoie à Docker que ce dont les images ont besoin. Jamais le .env.
+*
+!apps
+!packages
+!outils
+!pyproject.toml
+!uv.lock
+**/.env*
+**/node_modules
+**/dist
+**/__pycache__
+**/.venv

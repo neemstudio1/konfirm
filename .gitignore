@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.exemple
+node_modules/
+dist/
+.venv/
+__pycache__/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+# Dossier d'origine : l'essentiel est copié dans docs/ et prototype/
+konfirm-dossier-dev/

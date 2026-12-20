@@ -1,0 +1,53 @@
+from pathlib import Path
+
+import psycopg
+import pytest
+from konfirm_db.migrer import ErreurMigration, migrer
+
+
+def test_socle_et_relance_sans_effet(url_bd: str) -> None:
+    assert migrer(url_bd) == ["0001_socle.sql", "0002_file_de_taches.sql"]
+    assert migrer(url_bd) == []
+    with psycopg.connect(url_bd) as cx:
+        niches = cx.execute("select id, nom from niches order by id").fetchall()
+        types = cx.execute(
+            "select count(*) from pg_type"
+            " where typtype = 'e' and typnamespace = 'public'::regnamespace"
+        ).fetchone()
+        tables = cx.execute(
+            "select tablename from pg_tables where schemaname = 'public'"
+        ).fetchall()
+    assert [n[0] for n in niches] == list(range(1, 28))
+    assert niches[0][1] == "Auto et Moto"
+    assert niches[26][1] == "Énergie et Autonomie"
+    assert types == (13,)
+    assert tables == [("niches",)]  # rien de technique dans le schéma exposé
+
+
+def test_droits_sur_les_niches(url_bd: str) -> None:
+    migrer(url_bd)
+    with psycopg.connect(url_bd, autocommit=True) as cx:
+        cx.execute("set role authenticated")
+        assert cx.execute("select count(*) from niches").fetchone() == (27,)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cx.execute("delete from niches")
+        cx.execute("set role anon")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cx.execute("select * from niches")
+
+
+def test_refuse_une_migration_modifiee(url_bd: str, tmp_path: Path) -> None:
+    fichier = tmp_path / "0001_a.sql"
+    fichier.write_text("create table a (id int)", encoding="utf-8")
+    migrer(url_bd, tmp_path)
+    fichier.write_text("create table a (id bigint)", encoding="utf-8")
+    with pytest.raises(ErreurMigration):
+        migrer(url_bd, tmp_path)
+
+
+def test_une_migration_en_erreur_est_annulee(url_bd: str, tmp_path: Path) -> None:
+    (tmp_path / "0001_a.sql").write_text("create table a (id int); select 1/0", encoding="utf-8")
+    with pytest.raises(psycopg.Error):
+        migrer(url_bd, tmp_path)
+    with psycopg.connect(url_bd) as cx:
+        assert cx.execute("select to_regclass('a')").fetchone() == (None,)

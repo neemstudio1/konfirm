@@ -1,0 +1,78 @@
+name: konfirm
+
+services:
+  web:
+    build: { context: apps/web, target: dev }
+    ports: ["127.0.0.1:${PORT_WEB:-8080}:8080"]
+    # Seules les variables publiques arrivent ici, jamais le fichier .env entier.
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+      VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+      VITE_SUPABASE_CLE_PUBLIQUE: ${VITE_SUPABASE_CLE_PUBLIQUE:-}
+    volumes:
+      - ./apps/web/src:/app/src
+      - ./apps/web/index.html:/app/index.html
+
+  api:
+    build: { context: ., dockerfile: apps/api/Dockerfile, target: dev }
+    ports: ["127.0.0.1:${PORT_API:-8000}:8000"]
+    env_file: [{ path: .env, required: false }]
+    environment:
+      ENVIRONNEMENT: local
+      WATCHFILES_FORCE_POLLING: "true"
+    volumes:
+      - ./apps/api/src:/app/apps/api/src
+      - ./packages/chiffres/src:/app/packages/chiffres/src
+      - ./packages/db/src:/app/packages/db/src
+
+  worker:
+    build: { context: ., dockerfile: apps/workers/Dockerfile, target: dev }
+    env_file: [{ path: .env, required: false }]
+    environment:
+      ENVIRONNEMENT: local
+      WATCHFILES_FORCE_POLLING: "true"
+    volumes:
+      - ./apps/api/src:/app/apps/api/src
+      - ./apps/workers/src:/app/apps/workers/src
+      - ./packages/chiffres/src:/app/packages/chiffres/src
+      - ./packages/db/src:/app/packages/db/src
+
+  # Adresse publique temporaire (change à chaque démarrage) :
+  #   docker compose --profile tunnel up
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: [tunnel]
+    command: tunnel --no-autoupdate --url http://api:8000
+    depends_on: [api]
+
+  # Adresse publique fixe, avec ton domaine et TUNNEL_TOKEN dans le .env :
+  #   docker compose --profile tunnel-fixe up
+  tunnel-fixe:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: [tunnel-fixe]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on: [api]
+
+  # Tous les contrôles : docker compose run --rm --build verif
+  verif:
+    build: { context: ., dockerfile: outils/verif/Dockerfile }
+    profiles: [verif]
+    volumes: [".:/depot:ro"]
+    environment:
+      TEST_DATABASE_URL: postgresql://postgres:test@bd-test:5432/postgres
+    depends_on:
+      bd-test: { condition: service_healthy }
+
+  # Base jetable, en mémoire, réservée aux tests.
+  bd-test:
+    image: postgres:17-alpine
+    profiles: [verif]
+    environment: { POSTGRES_PASSWORD: test }
+    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: pg_isready -U postgres -h 127.0.0.1
+      interval: 1s
+      retries: 60

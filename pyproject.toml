@@ -1,0 +1,33 @@
+[project]
+name = "konfirm"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["apps/api", "apps/workers", "packages/chiffres", "packages/db"]
+
+[dependency-groups]
+dev = ["httpx2", "mypy>=2.5", "pytest>=9.2", "ruff>=0.17"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+include = ["apps/**/*.py", "packages/**/*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "ASYNC", "DTZ", "T20"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S"]
+
+[tool.mypy]
+strict = true
+packages = ["konfirm_api", "konfirm_workers", "konfirm_chiffres", "konfirm_db"]
+
+[tool.pytest.ini_options]
+testpaths = ["apps/api/tests", "apps/workers/tests", "packages/chiffres/tests", "packages/db/tests"]
+addopts = "--import-mode=importlib -q"
+filterwarnings = ["error"]

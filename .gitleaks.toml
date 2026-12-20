@@ -1,0 +1,28 @@
+title = "Konfirm"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "supabase-cle-secrete"
+description = "Clé secrète Supabase (nouveau format)"
+regex = '''sb_secret_[A-Za-z0-9_-]{20,}'''
+keywords = ["sb_secret_"]
+
+[[rules]]
+id = "supabase-jwt"
+description = "Clé Supabase au format JWT (service_role ou anon)"
+regex = '''eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'''
+keywords = ["eyj"]
+
+[[rules]]
+id = "brevo"
+description = "Clé API ou SMTP Brevo"
+regex = '''x(?:keysib|smtpsib)-[A-Za-z0-9]{20,}(?:-[A-Za-z0-9]+)?'''
+keywords = ["xkeysib-", "xsmtpsib-"]
+
+[[rules]]
+id = "postgres-mot-de-passe"
+description = "Chaîne de connexion Supabase avec mot de passe"
+regex = '''postgres(?:ql)?://[^\s:@/]+:[^\s@/]+@[^\s/]*supabase\.(?:com|co)'''
+keywords = ["supabase.co"]
