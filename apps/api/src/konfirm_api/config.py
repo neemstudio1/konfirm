@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,6 +16,20 @@ class Config(BaseSettings):
     email_expediteur: str | None = None
     email_expediteur_nom: str = "Konfirm"
     sentry_dsn: SecretStr | None = None
+    # Adresse par laquelle Internet joint l'API (ngrok en local, le serveur en production).
+    url_publique_api: str = "http://localhost:8000"
+
+    @field_validator("url_publique_api")
+    @classmethod
+    def _sans_barre_finale(cls, valeur: str) -> str:
+        valeur = valeur.strip().rstrip("/")
+        if not valeur.startswith(("http://", "https://")):
+            raise ValueError("URL_PUBLIQUE_API doit commencer par http:// ou https://")
+        return valeur
+
+    def adresse_publique(self, chemin: str) -> str:
+        """Adresse complète à donner aux services extérieurs (webhooks, retour OAuth)."""
+        return f"{self.url_publique_api}/{chemin.lstrip('/')}"
 
 
 @lru_cache
