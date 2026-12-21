@@ -45,16 +45,6 @@ services:
     command: tunnel --no-autoupdate --url http://api:8000
     depends_on: [api]
 
-  # Adresse publique fixe, avec ton domaine et TUNNEL_TOKEN dans le .env :
-  #   docker compose --profile tunnel-fixe up
-  tunnel-fixe:
-    image: cloudflare/cloudflared:2026.12.2
-    profiles: [tunnel-fixe]
-    command: tunnel --no-autoupdate run
-    environment:
-      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
-    depends_on: [api]
-
   # Tous les contrôles : docker compose run --rm --build verif
   verif:
     build: { context: ., dockerfile: outils/verif/Dockerfile }

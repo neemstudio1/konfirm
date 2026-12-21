@@ -15,7 +15,7 @@ Il faut seulement Docker et Git. `make` est facultatif : chaque commande est don
 | Appliquer les migrations | `docker compose run --rm api migrer` | `make migrer` |
 | Tester Brevo | `docker compose run --rm api email-test toi@exemple.com` | |
 | Adresse publique temporaire | `docker compose --profile tunnel up` | |
-| Adresse publique fixe | `docker compose --profile tunnel-fixe up` | |
+| Adresse publique fixe | ton ngrok : `ngrok http 8000 --url=ton-domaine` | |
 | Construire les images de production | voir `Makefile` | `make images` |
 
 - Interface : http://localhost:8080 (port réglable avec `PORT_WEB`)

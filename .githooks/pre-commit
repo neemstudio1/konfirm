@@ -3,5 +3,9 @@
 # Avec « git commit -a », Git prépare un index temporaire : on transmet celui-là.
 index="${GIT_INDEX_FILE:-.git/index}"
 export MSYS_NO_PATHCONV=1
-exec docker compose run --rm --build --quiet-build -T \
+docker compose run --rm --build --quiet-build -T \
   -e GIT_INDEX_FILE="/depot/.git/${index##*.git/}" verif bash /usr/local/bin/verifier --index
+resultat=$?
+# Éteint la base de test jetable (sans toucher à web, api et worker).
+docker compose rm --stop --force bd-test >/dev/null 2>&1
+exit $resultat
