@@ -113,6 +113,7 @@ Ordre chronologique. Ces décisions sont **acquises** : ne les remets pas en cau
 | 19 déc. | Backend en **Python** (FastAPI, Procrastinate) au lieu de Node ; tout tourne dans **Docker** ; Supabase (base et connexion) et Brevo (e-mails) restent en ligne ; contrôles qualité en local | Une seule commande pour démarrer, pas de Redis, pas de CI distante |
 | 20 déc. | Paiement des abonnements par **Chariow** (au lieu de Stripe, CinetPay ou FedaPay) | Choix du dev associé |
 | 20 déc. | **Pas d'app Shopify publique** (M15 supprimé) : une simple connexion de la boutique (OAuth) remplace le webhook manuel. Pas de formulaire COD Konfirm ni de Shopify Billing. Stock mis à jour sur la boutique par l'API. Commandes incomplètes et événements vers Meta passent en phase 2 | Choix du dev associé : moins de travail, pas de relecture App Store |
+| 22 déc. | Connexion avec **Google** en plus de l'e-mail + mot de passe | Inscription plus rapide ; l'e-mail reste pour ceux qui n'ont pas de compte Google (confirmatrices, livreurs) |
 | En attente | Organisation agences / livreurs maison par pays | Idriss doit la préciser : **ne pas coder M7 avant** |
 
 ---
@@ -475,7 +476,7 @@ Les modules s'enchaînent dans cet ordre. Chacun se termine par son critère « 
 
 ### M1 · Comptes, organisations et rôles (7 j)
 **Étapes**
-1. Supabase Auth (e-mail + mot de passe, mot de passe oublié).
+1. Supabase Auth : e-mail + mot de passe (avec mot de passe oublié) **et** connexion Google. Les e-mails de Supabase Auth partent par le SMTP de Brevo. Un compte Google et un compte e-mail à la même adresse donnent le même utilisateur.
 2. Tables `organisations`, `membres`, `invitations`, `perimetres_membre`, `journal_audit` ; RLS : un membre ne lit que son organisation, et son périmètre (pays, boutiques).
 3. Les 6 rôles : propriétaire, administrateur, media_buyer, logistique, confirmatrice, livreur. Matrice de droits dans un module Python unique, appliquée dans l'API **et** en RLS.
 4. Invitations par e-mail (lien à usage unique, expiration 7 jours).
