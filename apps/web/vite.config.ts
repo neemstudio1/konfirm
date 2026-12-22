@@ -10,5 +10,5 @@ export default defineConfig({
     // Docker sur Windows ne transmet pas les changements de fichiers : on les cherche.
     watch: { usePolling: true, interval: 500 },
   },
-  test: { environment: 'jsdom' },
+  test: { environment: 'jsdom', setupFiles: ['./src/test-setup.ts'] },
 })

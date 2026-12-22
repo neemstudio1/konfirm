@@ -1,0 +1,32 @@
+// Les 27 niches, dans l'ordre (CLAUDE.md, section 3.5).
+export const NICHES = [
+  'Auto et Moto',
+  'Santé et Bien-être',
+  'Beauté et Soins personnels',
+  'Mode et Accessoires',
+  'Technologie et Gadgets',
+  'Maison et Décoration',
+  'Cuisine et Alimentation',
+  'Entretien et Nettoyage',
+  'Salle de bain et Hygiène',
+  'Bébés et Petite enfance',
+  'Maternité et Grossesse',
+  'Parents et Famille',
+  'Sport et Fitness',
+  'Sommeil et Confort',
+  'Seniors et Mobilité',
+  'Voyage et Mobilité',
+  'Sécurité et Protection',
+  'Bricolage et Outillage',
+  'Création de Contenu',
+  'Jeux et Divertissement',
+  'Bureau et Business',
+  'Agriculture, Jardin et Élevage',
+  'Anti-nuisibles',
+  'Couple et Intimité',
+  'Animaux de compagnie',
+  'Éducation et Apprentissage',
+  'Énergie et Autonomie',
+] as const
+
+export type Niche = (typeof NICHES)[number]

@@ -77,3 +77,371 @@ body {
   @apply bg-bg text-ink font-sans antialiased;
   font-size: 14px;
 }
+
+/* ---- Repris de prototype/source/src/index.css ---- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--line)) transparent;
+}
+.th {
+  @apply text-[11.5px] font-semibold uppercase tracking-wide text-muted;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+.hatch {
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgb(var(--line)) 0 1.5px,
+    transparent 1.5px 7px
+  );
+}
+.eyebrow {
+  @apply text-[11.5px] font-bold uppercase tracking-[.09em] text-accent;
+}
+
+/* ---- Signature Konfirm : motifs « bordereau de colis » (pas de bords colorés) ---- */
+/* Billet : talon à gauche séparé par une ligne perforée, encoches en haut et en bas */
+.kticket {
+  --stub: 46px;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--stub) 1fr;
+  background: rgb(var(--surface2));
+  border-radius: 14px;
+  -webkit-mask:
+    radial-gradient(circle 7px at var(--stub) 0, #0000 97%, #000) top / 100% 51% no-repeat,
+    radial-gradient(circle 7px at var(--stub) 100%, #0000 97%, #000) bottom / 100% 51% no-repeat;
+  mask:
+    radial-gradient(circle 7px at var(--stub) 0, #0000 97%, #000) top / 100% 51% no-repeat,
+    radial-gradient(circle 7px at var(--stub) 100%, #0000 97%, #000) bottom / 100% 51% no-repeat;
+}
+.kticket > .stub {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-image: linear-gradient(rgb(var(--muted) / 0.45) 50%, transparent 0);
+  background-size: 1.5px 7px;
+  background-repeat: repeat-y;
+  background-position: right top;
+}
+/* Étiquette de colis : bout biseauté et œillet */
+.ktag {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 34px;
+  padding: 0 0.85rem 0 1.6rem;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: rgb(var(--surface2));
+  color: rgb(var(--ink));
+  border-radius: 0 9px 9px 0;
+  clip-path: polygon(14px 0, 100% 0, 100% 100%, 14px 100%, 0 50%);
+  transition: background 0.15s;
+}
+.ktag::before {
+  content: '';
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 999px;
+  background: rgb(var(--surface));
+  box-shadow: inset 0 0 0 1.5px rgb(var(--muted) / 0.5);
+}
+.ktag:hover {
+  background: rgb(var(--line));
+}
+.ktag[data-on='true'] {
+  background: rgb(var(--navy));
+  color: #fff;
+}
+.ktag[data-on='true']::before {
+  box-shadow: inset 0 0 0 1.5px rgb(var(--gold));
+  background: rgb(var(--navy));
+}
+.ktag .n {
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgb(var(--surface));
+  color: rgb(var(--ink));
+}
+.ktag[data-on='true'] .n {
+  background: rgb(var(--gold));
+  color: rgb(var(--goldink));
+}
+/* Route : bande bleu nuit et ligne médiane jaune en pointillés */
+.kroad {
+  height: 12px;
+  border-radius: 999px;
+  background: rgb(var(--navy));
+  box-shadow: 0 0 0 1px rgb(var(--line));
+}
+.kroad::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 5px;
+  height: 2px;
+  background-image: linear-gradient(90deg, rgb(var(--gold)) 55%, transparent 0);
+  background-size: 14px 2px;
+  opacity: 0.9;
+}
+
+.kroad-v {
+  width: 12px;
+  border-radius: 999px;
+  background: rgb(var(--navy));
+  box-shadow: 0 0 0 1px rgb(var(--line));
+}
+.kroad-v::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 5px;
+  width: 2px;
+  background-image: linear-gradient(rgb(var(--gold)) 55%, transparent 0);
+  background-size: 2px 14px;
+  opacity: 0.9;
+}
+
+/* ---------- Ta journée : le ciel animé ---------- */
+.k-wheel {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: k-spin 0.55s linear infinite;
+}
+.k-bump {
+  animation: k-bump 0.5s ease-in-out infinite;
+}
+.k-ride {
+  animation: k-ride 13s linear infinite;
+}
+.k-van {
+  animation: k-van 19s linear infinite;
+  animation-delay: -6s;
+}
+.k-fly {
+  animation: k-fly 30s linear infinite;
+  animation-delay: -9s;
+}
+.k-sail {
+  animation: k-sail 60s linear infinite;
+  animation-delay: -24s;
+}
+.k-bob {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: k-bob 4s ease-in-out infinite;
+}
+.k-drift {
+  animation: k-drift 90s linear infinite;
+}
+.k-twinkle {
+  animation: k-twinkle 3s ease-in-out infinite;
+}
+.k-blink {
+  animation: k-blink 1.6s linear infinite;
+}
+.k-wave {
+  animation: k-wave 3s linear infinite;
+}
+.k-rays {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: k-spin 60s linear infinite;
+}
+@keyframes k-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes k-bump {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.6px);
+  }
+}
+@keyframes k-ride {
+  from {
+    transform: translateX(-160px);
+  }
+  to {
+    transform: translateX(1300px);
+  }
+}
+@keyframes k-van {
+  from {
+    transform: translateX(1330px);
+  }
+  to {
+    transform: translateX(-120px);
+  }
+}
+@keyframes k-fly {
+  from {
+    transform: translate(-140px, 30px);
+  }
+  to {
+    transform: translate(1400px, -30px);
+  }
+}
+@keyframes k-sail {
+  from {
+    transform: translateX(540px);
+  }
+  to {
+    transform: translateX(1230px);
+  }
+}
+@keyframes k-bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(2.5px) rotate(-1.2deg);
+  }
+}
+@keyframes k-drift {
+  from {
+    transform: translateX(-220px);
+  }
+  to {
+    transform: translateX(1300px);
+  }
+}
+@keyframes k-twinkle {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes k-blink {
+  0%,
+  80%,
+  100% {
+    opacity: 0;
+  }
+  85%,
+  95% {
+    opacity: 1;
+  }
+}
+@keyframes k-wave {
+  to {
+    stroke-dashoffset: -84;
+  }
+}
+/* petites animations des cartes d'actions */
+.k-pop {
+  animation: k-pop 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+}
+@keyframes k-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.k-float {
+  animation: k-float 4.5s ease-in-out infinite;
+}
+@keyframes k-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .k-anim,
+  .k-pop,
+  .k-float {
+    animation: none !important;
+  }
+}
+.k-stamp {
+  animation: k-stamp 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+}
+@keyframes k-stamp {
+  from {
+    opacity: 0;
+    transform: scale(1.6) rotate(-8deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(-4deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .k-stamp {
+    animation: none !important;
+  }
+}
+/* Kolis */
+.k-idle {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: k-idle 3.2s ease-in-out infinite;
+}
+.k-talk {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: k-idle 0.6s ease-in-out infinite;
+}
+.k-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: k-eyes 4.5s infinite;
+}
+@keyframes k-idle {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  50% {
+    transform: translateY(-2.5px) rotate(-2deg);
+  }
+}
+@keyframes k-eyes {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+
+/* Mouvement réduit demandé par le système : plus aucune animation ni transition. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
