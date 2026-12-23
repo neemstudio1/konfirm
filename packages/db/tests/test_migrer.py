@@ -6,7 +6,7 @@ from konfirm_db.migrer import ErreurMigration, migrer
 
 
 def test_socle_et_relance_sans_effet(url_bd: str) -> None:
-    assert migrer(url_bd) == ["0001_socle.sql", "0002_file_de_taches.sql"]
+    assert migrer(url_bd) == ["0001_socle.sql", "0002_file_de_taches.sql", "0003_comptes.sql"]
     assert migrer(url_bd) == []
     with psycopg.connect(url_bd) as cx:
         niches = cx.execute("select id, nom from niches order by id").fetchall()
@@ -15,13 +15,22 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
             " where typtype = 'e' and typnamespace = 'public'::regnamespace"
         ).fetchone()
         tables = cx.execute(
-            "select tablename from pg_tables where schemaname = 'public'"
+            "select tablename, rowsecurity from pg_tables where schemaname = 'public'"
         ).fetchall()
     assert [n[0] for n in niches] == list(range(1, 28))
     assert niches[0][1] == "Auto et Moto"
     assert niches[26][1] == "Énergie et Autonomie"
     assert types == (13,)
-    assert tables == [("niches",)]  # rien de technique dans le schéma exposé
+    # rien de technique dans le schéma exposé, et la RLS partout
+    assert sorted(t[0] for t in tables) == [
+        "invitations",
+        "journal_audit",
+        "membres",
+        "niches",
+        "organisations",
+        "utilisateurs",
+    ]
+    assert all(t[1] for t in tables)
 
 
 def test_droits_sur_les_niches(url_bd: str) -> None:

@@ -35,13 +35,14 @@ create table organisations (
   debut_semaine smallint not null default 3,              -- 3 = mercredi
   devise_affichage text not null default 'XOF',
   cree_le timestamptz not null default now(),
-  modifie_le timestamptz not null default now()
+  modifie_le timestamptz not null default now()          -- mis à jour par déclencheur (validé le 23 déc.)
 );
 -- utilisateurs : table auth.users de Supabase ; profil applicatif ci-dessous
 create table utilisateurs (
   id uuid primary key,                                     -- = auth.users.id
   email text not null unique,
   nom text,
+  photo_url text,                                          -- photo Google si disponible (validé le 23 déc.)
   langue text not null default 'fr',
   cree_le timestamptz not null default now()
 );
@@ -60,12 +61,14 @@ create table invitations (
   organisation_id uuid not null references organisations(id) on delete cascade,
   email text not null,
   role role_membre not null,
-  jeton_hash text not null,
+  jeton_hash text not null unique,
   expire_le timestamptz not null,
   acceptee_le timestamptz,
   cree_par uuid not null references utilisateurs(id),       -- qui a invité (validé le 23 déc.)
   cree_le timestamptz not null default now()
 );
+-- une seule invitation en attente par adresse et par organisation (validé le 23 déc.)
+create unique index invitations_en_attente on invitations (organisation_id, lower(email)) where acceptee_le is null;
 -- perimetres_membre : supprimée le 23 déc. (diagramme J03 validé)
 create table journal_audit (
   id bigserial primary key,
