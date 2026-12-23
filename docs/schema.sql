@@ -25,7 +25,7 @@ create type colonne_action as enum ('afaire','encours','plustard','fait');
 create type urgence as enum ('urgent','important','normal');
 
 -- =====================================================================
--- 1. COMPTES ET ÉQUIPE (8)
+-- 1. COMPTES ET ÉQUIPE (7)
 -- =====================================================================
 create table organisations (
   id uuid primary key default gen_random_uuid(),
@@ -63,21 +63,14 @@ create table invitations (
   jeton_hash text not null,
   expire_le timestamptz not null,
   acceptee_le timestamptz,
-  cree_par uuid references membres(id),
+  cree_par uuid not null references utilisateurs(id),       -- qui a invité (validé le 23 déc.)
   cree_le timestamptz not null default now()
 );
-create table perimetres_membre (                           -- vide = tout le périmètre
-  id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  membre_id uuid not null references membres(id) on delete cascade,
-  boutique_id uuid,                                        -- FK ajoutée après boutiques
-  marche text,
-  check (boutique_id is not null or marche is not null)
-);
+-- perimetres_membre : supprimée le 23 déc. (diagramme J03 validé)
 create table journal_audit (
   id bigserial primary key,
   organisation_id uuid not null references organisations(id) on delete cascade,
-  membre_id uuid references membres(id),
+  utilisateur_id uuid references utilisateurs(id),          -- qui ; vide pour l'agent ou le système (validé le 23 déc.)
   acteur text not null default 'humain',                   -- humain | agent | systeme | livreur
   action text not null,
   objet_type text not null,
@@ -148,7 +141,6 @@ create table boutiques (
   cree_le timestamptz not null default now(),
   unique (organisation_id, domaine_shopify)
 );
-alter table perimetres_membre add foreign key (boutique_id) references boutiques(id) on delete cascade;
 create table agences (
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references organisations(id) on delete cascade,
@@ -852,7 +844,6 @@ begin
 end $$;
 -- Règles plus fines à ajouter par module :
 --   - livreur : commandes où livreur_id = son livreur, aucune table d'argent ;
---   - périmètre : boutique_id / marche ∈ perimetres_membre si le membre en a ;
 --   - écritures d'argent et de stock : uniquement via l'API (clé service), pas depuis le navigateur.
 
 -- =====================================================================

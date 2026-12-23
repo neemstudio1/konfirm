@@ -1,0 +1,107 @@
+---
+title: "Konfirm · base complète (tables validées)"
+---
+classDiagram
+  direction LR
+
+  class niches {
+    <<déjà validée (0001)>>
+    smallint id PK
+    text nom obligatoire · unique
+    text illustration obligatoire · clé du dessin NicheArt
+    smallint teinte obligatoire
+  }
+  note for niches "Référentiel global des 27 niches, sans organisation_id"
+
+
+  class auth_users["auth.users"] {
+    <<géré par Supabase>>
+    uuid id PK
+    text email
+    jsonb raw_user_meta_data
+  }
+  class auth_identities["auth.identities"] {
+    <<géré par Supabase>>
+    uuid id PK
+    uuid user_id FK
+    text provider email ou google
+  }
+  class role_membre {
+    <<enum · déjà validée (0001)>>
+    proprietaire
+    administrateur
+    media_buyer
+    logistique
+    confirmatrice
+    livreur
+  }
+
+  class organisations {
+    <<J03 · validée>>
+    uuid id PK défaut auto
+    text nom obligatoire
+    text forfait obligatoire · défaut 'starter'
+    text fuseau obligatoire · défaut 'Africa/Abidjan'
+    smallint debut_semaine obligatoire · défaut 3 = mercredi
+    text devise_affichage obligatoire · défaut 'XOF'
+    timestamptz cree_le obligatoire · défaut maintenant
+    timestamptz modifie_le obligatoire · défaut maintenant
+  }
+  class utilisateurs {
+    <<J03 · validée>>
+    uuid id PK = auth.users.id
+    text email obligatoire · unique
+    text nom
+    text langue obligatoire · défaut 'fr'
+    timestamptz cree_le obligatoire · défaut maintenant
+  }
+  class membres {
+    <<classe d'association · J03 · validée>>
+    uuid id PK défaut auto
+    uuid organisation_id FK obligatoire · supprimé avec
+    uuid utilisateur_id FK obligatoire
+    role_membre role obligatoire
+    text initiales
+    boolean actif obligatoire · défaut true
+    timestamptz cree_le obligatoire · défaut maintenant
+    unique(organisation_id, utilisateur_id)
+  }
+  class invitations {
+    <<J03 · validée>>
+    uuid id PK défaut auto
+    uuid organisation_id FK obligatoire · supprimé avec
+    text email obligatoire
+    role_membre role obligatoire
+    text jeton_hash obligatoire
+    timestamptz expire_le obligatoire
+    timestamptz acceptee_le
+    uuid cree_par FK → utilisateurs · obligatoire · qui a invité
+    timestamptz cree_le obligatoire · défaut maintenant
+  }
+  class journal_audit {
+    <<J03 · validée>>
+    bigserial id PK
+    uuid organisation_id FK obligatoire · supprimé avec
+    uuid utilisateur_id FK → utilisateurs · qui · vide pour agent ou systeme
+    text acteur obligatoire · défaut humain · humain, agent, systeme ou livreur
+    text action obligatoire
+    text objet_type obligatoire
+    uuid objet_id
+    jsonb avant
+    jsonb apres
+    timestamptz cree_le obligatoire · défaut maintenant
+  }
+
+  auth_users "1" <-- "0..*" auth_identities : user_id
+  auth_users "1" <-- "1" utilisateurs : id (créée par déclencheur)
+  utilisateurs "1..*" -- membres : utilisateur_id
+  organisations "1..*" -- membres : organisation_id
+  organisations "1" <-- "0..*" invitations : organisation_id
+  utilisateurs "1" <-- "0..*" invitations : cree_par
+  organisations "1" <-- "0..*" journal_audit : organisation_id
+  utilisateurs "0..1" <-- "0..*" journal_audit : utilisateur_id
+  role_membre <.. membres : role
+  role_membre <.. invitations : role
+
+  note for membres "Classe d'association entre utilisateurs et organisations : cardinalités aux bouts des entités, aucune du côté de membres"
+  note for organisations "RLS sur chaque table qui a organisation_id"
