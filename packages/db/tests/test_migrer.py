@@ -60,3 +60,15 @@ def test_une_migration_en_erreur_est_annulee(url_bd: str, tmp_path: Path) -> Non
         migrer(url_bd, tmp_path)
     with psycopg.connect(url_bd) as cx:
         assert cx.execute("select to_regclass('a')").fetchone() == (None,)
+
+
+def test_message_d_erreur_sans_mot_de_passe() -> None:
+    from konfirm_db.migrer import masquer
+
+    secret = "Faux" + "Secret123"  # en morceaux : ce n'est pas un vrai mot de passe
+    for url in (
+        "postgresql://postgres.abc:" + secret + "@hote.supabase.com:5432/postgres",
+        "postgresql+asyncpg:://u:" + secret + "@h:5432/p",
+    ):
+        texte = f'missing "=" after "{url}" in connection info string'
+        assert secret not in masquer(texte, url)
