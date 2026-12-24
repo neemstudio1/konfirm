@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Compass,
   LifeBuoy,
+  LogOut,
   MapPin,
   Menu,
   Moon,
@@ -15,9 +16,10 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { NOMS_ROLES, useSession } from '../lib/session'
 import { useTheme } from '../lib/theme'
 import { NAV, QUICK, SAISIE, TABS } from '../navigation'
-import { cx, Drawer } from './ui'
+import { cx, Drawer, Select } from './ui'
 
 const CLE_MENU = 'konfirm.navClosed'
 
@@ -161,6 +163,40 @@ function Sidebar({ onNav }: { onNav?: () => void }) {
   )
 }
 
+// Organisation courante (à choisir s'il y en a plusieurs), rôle et déconnexion.
+function Compte() {
+  const { organisation, organisations, choisir, deconnecter, session } = useSession()
+  if (!organisation) return null
+  return (
+    <div className="flex items-center gap-2">
+      {organisations.length > 1 ? (
+        <Select
+          label="Organisation"
+          value={organisation.id}
+          onChange={choisir}
+          options={organisations.map((o) => [o.id, o.nom])}
+        />
+      ) : (
+        <span className="hidden flex-col text-right leading-tight md:flex">
+          <b className="text-[13px]">{organisation.nom}</b>
+          <span className="text-[11.5px] text-muted">
+            {NOMS_ROLES[organisation.role]}
+            {session?.user.email ? ` · ${session.user.email}` : ''}
+          </span>
+        </span>
+      )}
+      <button
+        aria-label="Se déconnecter"
+        title="Se déconnecter"
+        onClick={() => void deconnecter()}
+        className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-line bg-surface hover:bg-surface2"
+      >
+        <LogOut size={16} />
+      </button>
+    </div>
+  )
+}
+
 // Aide (?) de l'en-tête : renvoie au guide des écrans et à l'aide.
 function PageHelpButton() {
   const [open, setOpen] = useState(false)
@@ -252,6 +288,7 @@ export default function Layout() {
             <Menu size={18} />
           </button>
           <div className="flex-1" />
+          <Compte />
           <PageHelpButton />
           <button
             aria-label="Changer de thème"

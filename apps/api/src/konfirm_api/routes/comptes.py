@@ -9,7 +9,7 @@ from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
-from konfirm_db.droits import Droit, Role
+from konfirm_db.droits import Droit, Role, a_droit
 from pydantic import BaseModel, Field, field_validator
 
 from konfirm_api.config import lire_config
@@ -153,7 +153,9 @@ async def organisation_courante(
             (membre.organisation_id,),
         )
     ).fetchone()
-    return {"organisation": org, "role": membre.role, "membre_id": membre.id}
+    # Droits du rôle : l'interface cache ce qui est interdit (l'API refuse de toute façon).
+    droits = [d for d in Droit if a_droit(membre.role, d)]
+    return {"organisation": org, "role": membre.role, "membre_id": membre.id, "droits": droits}
 
 
 class OrganisationModifiee(BaseModel):

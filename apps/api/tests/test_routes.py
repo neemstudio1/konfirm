@@ -46,7 +46,10 @@ def test_inviter_puis_accepter_rattache_le_membre(
     reponse = c.post("/invitations/accepter", {"jeton": jeton_du_lien(emails[0])})
     assert reponse.status_code == 200 and reponse.json()["organisation_id"] == org
     c.organisation = org
-    assert c.get("/organisations/courante").json()["role"] == "confirmatrice"
+    courante = c.get("/organisations/courante").json()
+    assert courante["role"] == "confirmatrice"
+    assert "configuration.voir" in courante["droits"]
+    assert "configuration.modifier" not in courante["droits"]
     # le lien ne marche qu'une fois
     assert c.post("/invitations/accepter", {"jeton": jeton_du_lien(emails[0])}).status_code == 409
 
