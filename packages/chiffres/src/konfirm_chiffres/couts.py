@@ -17,7 +17,7 @@ from uuid import UUID
 class CoutMarche:
     """Une ligne de couts_marche."""
 
-    marche: str
+    marche_id: UUID
     livraison: int
     colis_refuse: int
     commission_pct: Decimal
@@ -25,13 +25,13 @@ class CoutMarche:
 
 
 @dataclass(frozen=True)
-class TarifAgence:
-    """Une ligne de agence_tarifs_pays, avec l'état de son agence."""
+class Agence:
+    """Une ligne de agences : une agence a un seul marché et porte ses tarifs."""
 
-    agence_id: UUID
-    agence_active: bool
-    agence_cree_le: datetime
-    marche: str
+    id: UUID
+    marche_id: UUID
+    active: bool
+    cree_le: datetime
     livraison: int
     colis_refuse: int
     commission_pct: Decimal
@@ -50,30 +50,30 @@ class CoutsPays:
 
 
 def couts_pays(
-    marche: str,
+    marche_id: UUID,
     couts_marche: Iterable[CoutMarche],
-    tarifs_agences: Iterable[TarifAgence],
+    agences: Iterable[Agence],
     le: date,
 ) -> CoutsPays:
-    """Coûts du pays `marche` à la date `le`.
+    """Coûts du marché `marche_id` à la date `le`.
 
     S'il y a plusieurs agences actives pour le pays, la plus ancienne l'emporte,
     comme dans le prototype (en attendant l'organisation des agences, M7).
     """
     actives = sorted(
-        (t for t in tarifs_agences if t.marche == marche and t.agence_active),
-        key=lambda t: (t.agence_cree_le, str(t.agence_id)),
+        (a for a in agences if a.marche_id == marche_id and a.active),
+        key=lambda a: (a.cree_le, str(a.id)),
     )
     if actives:
-        t = actives[0]
+        a = actives[0]
         return CoutsPays(
-            livraison=t.livraison + t.frais_par_commande,
-            colis_refuse=t.colis_refuse,
-            commission_pct=t.commission_pct,
+            livraison=a.livraison + a.frais_par_commande,
+            colis_refuse=a.colis_refuse,
+            commission_pct=a.commission_pct,
             source="agence",
-            agence_id=t.agence_id,
+            agence_id=a.id,
         )
-    en_vigueur = [c for c in couts_marche if c.marche == marche and c.valide_depuis <= le]
+    en_vigueur = [c for c in couts_marche if c.marche_id == marche_id and c.valide_depuis <= le]
     if en_vigueur:
         c = max(en_vigueur, key=lambda c: c.valide_depuis)
         return CoutsPays(

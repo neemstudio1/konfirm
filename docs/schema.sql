@@ -105,11 +105,12 @@ create table factures (
 );
 
 -- =====================================================================
--- 2. CONFIGURATION (8)
+-- 2. CONFIGURATION (7)
 -- =====================================================================
-create table marches (                                     -- référentiel par organisation
+create table marches (                                     -- créés par l'utilisateur, un des 15 pays (24 déc.)
+  id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references organisations(id) on delete cascade,
-  code text not null,                                      -- CI, SN, CM, MA…
+  code text not null,                                      -- CI, SN, CM, MA… (technique.marches_reference)
   nom text not null,
   actif boolean not null default true,
   langue text not null default 'fr',
@@ -118,17 +119,16 @@ create table marches (                                     -- référentiel par 
   fuseau text not null,
   indicatif text not null,
   villes text[] not null default '{}',
-  primary key (organisation_id, code)
+  unique (organisation_id, code)
 );
-create table couts_marche (
+create table couts_marche (                               -- RLS par le marché
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  marche text not null,
+  marche_id uuid not null references marches(id) on delete cascade,
   livraison bigint not null default 0,                     -- par commande livrée
   colis_refuse bigint not null default 0,                  -- coût d'un retour
   commission_pct numeric(5,2) not null default 0,          -- % de l'encaissé
   valide_depuis date not null default current_date,
-  foreign key (organisation_id, marche) references marches(organisation_id, code)
+  unique (marche_id, valide_depuis)
 );
 create table boutiques (
   id uuid primary key default gen_random_uuid(),
@@ -144,26 +144,20 @@ create table boutiques (
   cree_le timestamptz not null default now(),
   unique (organisation_id, domaine_shopify)
 );
-create table agences (
+create table agences (                                    -- un seul marché, tarifs inclus ; RLS par le marché
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
+  marche_id uuid not null references marches(id) on delete cascade,
   nom text not null,
   type text not null default 'agence',                     -- agence | equipe (livreurs maison) — organisation à préciser
   contact text,
   delai_reversement_jours int not null default 7,
   stockage_par_unite_mois bigint not null default 0,
+  livraison bigint not null default 0,                     -- par commande livrée
+  colis_refuse bigint not null default 0,                  -- coût d'un retour
+  commission_pct numeric(5,2) not null default 0,
+  frais_par_commande bigint not null default 0,            -- ajouté à la livraison
   active boolean not null default true,
   cree_le timestamptz not null default now()
-);
-create table agence_tarifs_pays (                         -- pas d'organisation_id : RLS par l'agence (validé le 24 déc.)
-  id uuid primary key default gen_random_uuid(),
-  agence_id uuid not null references agences(id) on delete cascade,
-  marche text not null,
-  livraison bigint not null,
-  colis_refuse bigint not null,
-  commission_pct numeric(5,2) not null default 0,
-  frais_par_commande bigint not null default 0,            -- ajouté à la livraison (remplace agence_frais, 24 déc.)
-  unique (agence_id, marche)
 );
 create table transitaires (
   id uuid primary key default gen_random_uuid(),
@@ -595,10 +589,9 @@ create table mouvements_stock (
 -- =====================================================================
 -- 8. ARGENT (5)
 -- =====================================================================
-create table comptes_tresorerie (
+create table comptes_tresorerie (                         -- RLS par le marché
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  marche text not null,
+  marche_id uuid not null references marches(id) on delete cascade,
   type type_compte not null,
   nom text not null,
   solde_ouverture bigint not null default 0,
@@ -830,7 +823,7 @@ begin
     execute format('create policy membre_ecrit on %I for all using (est_membre(organisation_id)) with check (est_membre(organisation_id))', t.table_name);
   end loop;
 end $$;
--- Tables sans organisation_id (ex. agence_tarifs_pays) : RLS par la table parente.
+-- Tables sans organisation_id (couts_marche, agences, comptes_tresorerie) : RLS par le marché.
 -- Règles plus fines à ajouter par module :
 --   - livreur : commandes où livreur_id = son livreur, aucune table d'argent ;
 --   - écritures d'argent et de stock : uniquement via l'API (clé service), pas depuis le navigateur.

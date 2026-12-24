@@ -106,7 +106,7 @@ classDiagram
   role_membre <.. invitations : role
 
   note for membres "Classe d'association entre utilisateurs et organisations : cardinalités aux bouts des entités, aucune du côté de membres"
-  note for organisations "RLS sur chaque table : par organisation_id, ou par agences pour agence_tarifs_pays"
+  note for organisations "RLS : par organisation_id, ou par le marché pour couts_marche, agences et comptes_tresorerie"
 
   %% ---- J04 · configuration ----
 
@@ -117,8 +117,9 @@ classDiagram
   }
   class marches {
     <<J04 · à valider>>
-    uuid organisation_id PK FK obligatoire · supprimé avec
-    text code PK obligatoire · CI, SN, CM, MA…
+    uuid id PK défaut auto
+    uuid organisation_id FK obligatoire · supprimé avec
+    text code obligatoire · CI, SN, CM, MA…
     text nom obligatoire
     boolean actif obligatoire · défaut true
     text langue obligatoire · défaut 'fr'
@@ -127,12 +128,12 @@ classDiagram
     text fuseau obligatoire
     text indicatif obligatoire
     text[] villes obligatoire · défaut vide
+    unique(organisation_id, code)
   }
   class couts_marche {
     <<J04 · à valider>>
     uuid id PK défaut auto
-    uuid organisation_id FK obligatoire · avec marche → marches
-    text marche FK obligatoire · avec organisation_id → marches
+    uuid marche_id FK obligatoire · supprimé avec
     bigint livraison obligatoire · défaut 0 · par commande livrée
     bigint colis_refuse obligatoire · défaut 0 · coût d'un retour
     numeric commission_pct précision 5,2 · obligatoire · défaut 0 · % de l'encaissé
@@ -156,25 +157,18 @@ classDiagram
   class agences {
     <<J04 · à valider>>
     uuid id PK défaut auto
-    uuid organisation_id FK obligatoire · supprimé avec
+    uuid marche_id FK obligatoire · supprimé avec
     text nom obligatoire
     text type obligatoire · défaut 'agence' · agence ou equipe
     text contact
     int delai_reversement_jours obligatoire · défaut 7
     bigint stockage_par_unite_mois obligatoire · défaut 0
-    boolean active obligatoire · défaut true
-    timestamptz cree_le obligatoire · défaut maintenant
-  }
-  class agence_tarifs_pays {
-    <<J04 · à valider>>
-    uuid id PK défaut auto
-    uuid agence_id FK obligatoire · supprimé avec
-    text marche obligatoire
-    bigint livraison obligatoire
-    bigint colis_refuse obligatoire
+    bigint livraison obligatoire · défaut 0 · par commande livrée
+    bigint colis_refuse obligatoire · défaut 0 · coût d'un retour
     numeric commission_pct précision 5,2 · obligatoire · défaut 0
     bigint frais_par_commande obligatoire · défaut 0 · ajouté à la livraison
-    unique(agence_id, marche)
+    boolean active obligatoire · défaut true
+    timestamptz cree_le obligatoire · défaut maintenant
   }
   class transitaires {
     <<J04 · à valider>>
@@ -206,8 +200,7 @@ classDiagram
   class comptes_tresorerie {
     <<J04 · à valider>>
     uuid id PK défaut auto
-    uuid organisation_id FK obligatoire · supprimé avec
-    text marche obligatoire
+    uuid marche_id FK obligatoire · supprimé avec
     type_compte type obligatoire
     text nom obligatoire
     bigint solde_ouverture obligatoire · défaut 0
@@ -226,14 +219,13 @@ classDiagram
   }
 
   organisations "1" <-- "0..*" marches : organisation_id
-  marches "1" <-- "0..*" couts_marche : organisation_id + marche
+  marches "1" <-- "0..*" couts_marche : marche_id
   organisations "1" <-- "0..*" boutiques : organisation_id
-  organisations "1" <-- "0..*" agences : organisation_id
-  agences "1" <-- "0..*" agence_tarifs_pays : agence_id
+  marches "1" <-- "0..*" agences : marche_id
   organisations "1" <-- "0..*" transitaires : organisation_id
   organisations "1" <-- "0..1" reglages : organisation_id
-  organisations "1" <-- "0..*" comptes_tresorerie : organisation_id
+  marches "1" <-- "0..*" comptes_tresorerie : marche_id
   organisations "1" <-- "0..*" objectifs : organisation_id
   type_compte <.. comptes_tresorerie : type
 
-  note for marches "Référentiel des 15 pays, copié pour chaque organisation"
+  note for marches "Créé par l utilisateur : il choisit un des 15 pays, une seule fois par organisation"
