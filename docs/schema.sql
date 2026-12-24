@@ -105,7 +105,7 @@ create table factures (
 );
 
 -- =====================================================================
--- 2. CONFIGURATION (9)
+-- 2. CONFIGURATION (8)
 -- =====================================================================
 create table marches (                                     -- référentiel par organisation
   organisation_id uuid not null references organisations(id) on delete cascade,
@@ -138,8 +138,8 @@ create table boutiques (
   domaine_shopify text not null,
   marches text[] not null default '{}',
   secret_webhook_chiffre text,                             -- webhook manuel
-  jeton_app_chiffre text,                                  -- app Konfirm COD
-  mode text not null default 'webhook',                    -- webhook | app
+  jeton_app_chiffre text,                                  -- connexion de la boutique (OAuth), pas d'app publique
+  mode text not null default 'webhook',                    -- webhook | app (= connexion OAuth)
   connectee_le timestamptz,
   cree_le timestamptz not null default now(),
   unique (organisation_id, domaine_shopify)
@@ -155,23 +155,15 @@ create table agences (
   active boolean not null default true,
   cree_le timestamptz not null default now()
 );
-create table agence_tarifs_pays (
+create table agence_tarifs_pays (                         -- pas d'organisation_id : RLS par l'agence (validé le 24 déc.)
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
   agence_id uuid not null references agences(id) on delete cascade,
   marche text not null,
   livraison bigint not null,
   colis_refuse bigint not null,
   commission_pct numeric(5,2) not null default 0,
+  frais_par_commande bigint not null default 0,            -- ajouté à la livraison (remplace agence_frais, 24 déc.)
   unique (agence_id, marche)
-);
-create table agence_frais (
-  id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  agence_id uuid not null references agences(id) on delete cascade,
-  libelle text not null,
-  montant bigint not null,
-  par text not null check (par in ('commande','mois'))
 );
 create table transitaires (
   id uuid primary key default gen_random_uuid(),
@@ -601,7 +593,7 @@ create table mouvements_stock (
 );
 
 -- =====================================================================
--- 8. ARGENT (6)
+-- 8. ARGENT (5)
 -- =====================================================================
 create table comptes_tresorerie (
   id uuid primary key default gen_random_uuid(),
@@ -616,20 +608,13 @@ create table comptes_tresorerie (
 );
 alter table expeditions add foreign key (compte_payeur_id) references comptes_tresorerie(id);
 alter table receptions add foreign key (compte_payeur_id) references comptes_tresorerie(id);
-create table categories (
-  id uuid primary key default gen_random_uuid(),
-  organisation_id uuid references organisations(id) on delete cascade,  -- null = catégorie système
-  sens sens_mouvement not null,
-  code text,                                               -- pub_evergreen, pub_testing, livraison, creas_evergreen, creas_testing, shopify, achat_stock, transit, divers, reversement, apport, remboursement, autre
-  nom text not null
-);
 create table mouvements (
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references organisations(id) on delete cascade,
   compte_id uuid not null references comptes_tresorerie(id),
   date timestamptz not null,
   montant bigint not null,                                 -- signé : + entrée, − sortie
-  categorie_id uuid not null references categories(id),
+  categorie text not null,                                 -- table categories retirée le 24 déc. : à revoir en M11
   libelle text,
   produit_id uuid references produits(id),
   fiche_id uuid references fiches_boutique_marche(id),
@@ -845,6 +830,7 @@ begin
     execute format('create policy membre_ecrit on %I for all using (est_membre(organisation_id)) with check (est_membre(organisation_id))', t.table_name);
   end loop;
 end $$;
+-- Tables sans organisation_id (ex. agence_tarifs_pays) : RLS par la table parente.
 -- Règles plus fines à ajouter par module :
 --   - livreur : commandes où livreur_id = son livreur, aucune table d'argent ;
 --   - écritures d'argent et de stock : uniquement via l'API (clé service), pas depuis le navigateur.

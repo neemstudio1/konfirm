@@ -30,4 +30,5 @@ packages = ["konfirm_api", "konfirm_workers", "konfirm_chiffres", "konfirm_db"]
 [tool.pytest.ini_options]
 testpaths = ["apps/api/tests", "apps/workers/tests", "packages/chiffres/tests", "packages/db/tests"]
 addopts = "--import-mode=importlib -q"
+pythonpath = ["packages/db/tests"]
 filterwarnings = ["error"]
