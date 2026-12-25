@@ -273,7 +273,7 @@ create table mediatheque (
 create table clients (                                    -- clients d'une boutique (J05)
   id uuid primary key default gen_random_uuid(),
   boutique_id uuid not null references boutiques(id) on delete cascade,
-  telephone text not null,                                 -- E.164
+  telephone text,                                          -- E.164 ; vide si le numéro reçu est mal formé
   nom text,
   villes text[] not null default '{}',
   score_risque smallint not null default 0,
@@ -306,6 +306,7 @@ create table commandes (                                   -- organisation retro
   reprise_en_main boolean not null default false,
   cree_le timestamptz not null default now(),
   modifie_le timestamptz not null default now(),
+  shopify_modifiee_le timestamptz,                         -- dernière version Shopify appliquée
   unique (boutique_id, shopify_id)                         -- idempotence du webhook
 );
 create index on commandes (boutique_id, recue_le);

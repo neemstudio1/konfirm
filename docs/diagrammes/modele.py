@@ -243,7 +243,7 @@ TABLES: dict[str, dict] = {
         "colonnes": [
             ("id", "uuid", "{PK}"),
             ("boutique_id", "uuid", "{FK}"),
-            ("telephone", "text", "· E.164"),
+            ("telephone", "text?", "· E.164, vide si mal formé"),
             ("nom", "text?", ""),
             ("villes", "text[]", "= {}"),
             ("score_risque", "smallint", "= 0"),
@@ -283,6 +283,7 @@ TABLES: dict[str, dict] = {
             ("reprise_en_main", "boolean", "= false"),
             ("cree_le", "timestamptz", "= maintenant"),
             ("modifie_le", "timestamptz", "= maintenant"),
+            ("shopify_modifiee_le", "timestamptz?", ""),
         ],
         "contraintes": ["unique (boutique_id, shopify_id) · idempotence du webhook"],
     },

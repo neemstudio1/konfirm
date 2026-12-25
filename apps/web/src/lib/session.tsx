@@ -19,6 +19,10 @@ export type Droit =
   | 'configuration.modifier'
   | 'tresorerie.voir'
   | 'tresorerie.gerer'
+  | 'commandes.voir'
+  | 'commandes.gerer'
+  | 'produits.voir'
+  | 'produits.gerer'
 
 export const NOMS_ROLES: Record<Role, string> = {
   proprietaire: 'Propriétaire',

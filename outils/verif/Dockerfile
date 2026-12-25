@@ -17,10 +17,12 @@ COPY apps/api/pyproject.toml apps/api/
 COPY apps/workers/pyproject.toml apps/workers/
 COPY packages/chiffres/pyproject.toml packages/chiffres/
 COPY packages/db/pyproject.toml packages/db/
+COPY packages/integrations/pyproject.toml packages/integrations/
 RUN uv sync --frozen --no-install-workspace
 # Squelettes vides : les paquets sont liés à /travail, rempli au moment de la vérification.
 RUN for p in apps/api/src/konfirm_api apps/workers/src/konfirm_workers \
-             packages/chiffres/src/konfirm_chiffres packages/db/src/konfirm_db; do \
+             packages/chiffres/src/konfirm_chiffres packages/db/src/konfirm_db \
+             packages/integrations/src/konfirm_integrations; do \
       mkdir -p $p && touch $p/__init__.py; done \
  && uv sync --frozen --all-packages
 COPY outils/verif/verifier.sh /usr/local/bin/verifier

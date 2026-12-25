@@ -27,6 +27,7 @@ services:
       - ./apps/api/src:/app/apps/api/src
       - ./packages/chiffres/src:/app/packages/chiffres/src
       - ./packages/db/src:/app/packages/db/src
+      - ./packages/integrations/src:/app/packages/integrations/src
 
   worker:
     build: { context: ., dockerfile: apps/workers/Dockerfile, target: dev }
@@ -39,6 +40,7 @@ services:
       - ./apps/workers/src:/app/apps/workers/src
       - ./packages/chiffres/src:/app/packages/chiffres/src
       - ./packages/db/src:/app/packages/db/src
+      - ./packages/integrations/src:/app/packages/integrations/src
 
   # Adresse publique temporaire (change à chaque démarrage) :
   #   docker compose --profile tunnel up

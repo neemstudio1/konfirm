@@ -11,7 +11,7 @@ def test_une_tache_est_executee(url_bd: str, monkeypatch: pytest.MonkeyPatch) ->
     migrer(url_bd)
     monkeypatch.setenv("DATABASE_URL", url_bd)
     lire_config.cache_clear()
-    module = importlib.import_module("konfirm_workers.app")
+    module = importlib.reload(importlib.import_module("konfirm_workers.app"))
 
     async def derouler() -> None:
         async with module.app.open_async():

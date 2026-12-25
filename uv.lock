@@ -8,6 +8,7 @@ members = [
     "konfirm-api",
     "konfirm-chiffres",
     "konfirm-db",
+    "konfirm-integrations",
     "konfirm-workers",
 ]
 
@@ -368,6 +369,8 @@ dependencies = [
     { name = "httpx" },
     { name = "konfirm-chiffres" },
     { name = "konfirm-db" },
+    { name = "konfirm-integrations" },
+    { name = "procrastinate" },
     { name = "psycopg-pool" },
     { name = "pydantic-settings" },
     { name = "pyjwt", extra = ["crypto"] },
@@ -386,6 +389,8 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.29" },
     { name = "konfirm-chiffres", editable = "packages/chiffres" },
     { name = "konfirm-db", editable = "packages/db" },
+    { name = "konfirm-integrations", editable = "packages/integrations" },
+    { name = "procrastinate", specifier = ">=3.12,<3.13" },
     { name = "psycopg-pool", specifier = ">=3.2" },
     { name = "pydantic-settings", specifier = ">=2.16" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10" },
@@ -413,11 +418,32 @@ dependencies = [
 requires-dist = [{ name = "psycopg", extras = ["binary"], specifier = ">=3.3" }]
 
 [[package]]
+name = "konfirm-integrations"
+version = "0.1.0"
+source = { editable = "packages/integrations" }
+dependencies = [
+    { name = "cryptography" },
+    { name = "httpx" },
+    { name = "phonenumbers" },
+    { name = "psycopg", extra = ["binary"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cryptography", specifier = ">=46" },
+    { name = "httpx", specifier = ">=0.29" },
+    { name = "phonenumbers", specifier = ">=9" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
+]
+
+[[package]]
 name = "konfirm-workers"
 version = "0.1.0"
 source = { editable = "apps/workers" }
 dependencies = [
     { name = "konfirm-api" },
+    { name = "konfirm-chiffres" },
+    { name = "konfirm-integrations" },
     { name = "procrastinate" },
     { name = "psycopg-pool" },
 ]
@@ -430,6 +456,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "konfirm-api", editable = "apps/api" },
+    { name = "konfirm-chiffres", editable = "packages/chiffres" },
+    { name = "konfirm-integrations", editable = "packages/integrations" },
     { name = "procrastinate", specifier = ">=3.12,<3.13" },
     { name = "psycopg-pool", specifier = ">=3.2" },
 ]
@@ -522,6 +550,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/5a/82/42f767fc1c1143d6fd36efb827202a2d997a375e160a71eb2888a925aac1/pathspec-1.1.1.tar.gz", hash = "sha256:17db5ecd524104a120e173814c90367a96a98d07c45b2e10c2f3919fff91bf5a", size = 135180, upload-time = "2026-04-27T01:46:08.907Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl", hash = "sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189", size = 57328, upload-time = "2026-04-27T01:46:07.06Z" },
+]
+
+[[package]]
+name = "phonenumbers"
+version = "9.0.46"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/9a/62/cd8ba4905e5432ceea95b997cfeec878b8899d1f82c65ae72f9ef229c358/phonenumbers-9.0.46.tar.gz", hash = "sha256:8d06606ae07b942d7b0824f22ca07e42e434ab13d3fc72a2ae7f4f577c4f0dfb", size = 2227626, upload-time = "2026-12-21T11:42:04.396Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/28/3a/77a13bee1669b218842e2ec49f1e8c13fc35585863d7faf39f78645fc726/phonenumbers-9.0.46-py2.py3-none-any.whl", hash = "sha256:d136471fcdcffcb335afe2707fbb741cc6e607186ca0e067922714a4ff352b83", size = 2498927, upload-time = "2026-12-21T11:42:02.831Z" },
 ]
 
 [[package]]
