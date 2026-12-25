@@ -1,0 +1,113 @@
+# Intégration continue : les mêmes contrôles que « docker compose run --rm --build verif »,
+# relancés par GitHub à chaque envoi et à chaque demande de fusion.
+# Aucun secret n'est utilisé ici : les tests tournent sur une base Postgres jetable.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Un nouvel envoi sur la même branche annule la vérification précédente.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  back-end:
+    name: Back-end (ruff, mypy, pytest)
+    runs-on: ubuntu-latest
+    services:
+      bd-test:
+        image: postgres:17-alpine
+        env: { POSTGRES_PASSWORD: test }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - uses: astral-sh/setup-uv@v6
+        with: { version: "0.11.7", enable-cache: true }
+      - run: uv sync --frozen --all-packages
+      - name: ruff
+        run: uv run --no-sync ruff check --no-cache
+      - name: ruff format
+        run: uv run --no-sync ruff format --check --no-cache
+      - name: mypy
+        run: uv run --no-sync mypy
+      - name: pytest
+        run: uv run --no-sync pytest -p no:cacheprovider
+
+  front-end:
+    name: Front-end (eslint, prettier, tsc, vitest, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run: { working-directory: apps/web }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: eslint
+        run: npx eslint .
+      - name: prettier
+        run: npx prettier --check .
+      - name: tsc
+        run: npx tsc --noEmit
+      - name: vitest
+        run: npx vitest run
+      - name: construction
+        run: npx vite build
+
+  docker:
+    name: Docker (images prod et compose)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - { nom: api, contexte: ., fichier: apps/api/Dockerfile }
+          - { nom: worker, contexte: ., fichier: apps/workers/Dockerfile }
+          - { nom: web, contexte: apps/web, fichier: apps/web/Dockerfile }
+          - { nom: verif, contexte: ., fichier: outils/verif/Dockerfile }
+    steps:
+      - uses: actions/checkout@v5
+      - name: docker-compose.yml valide
+        run: docker compose --profile verif --profile tunnel config --quiet
+      - uses: docker/setup-buildx-action@v3
+      - name: image ${{ matrix.image.nom }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.image.contexte }}
+          file: ${{ matrix.image.fichier }}
+          # verif n'a qu'une étape ; les autres sont construites dans leur version de production.
+          target: ${{ matrix.image.nom != 'verif' && 'prod' || '' }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.image.nom }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.nom }}
+
+  secrets:
+    name: Secrets (gitleaks, fichiers .env)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: gitleaks
+        run: >-
+          docker run --rm -v "$PWD:/depot" -w /depot zricethezav/gitleaks:v8.30.0
+          dir . --config .gitleaks.toml --redact --no-banner --no-color --verbose
+      - name: aucun .env dans Git
+        run: |
+          trouves=$(git ls-files | grep -E '(^|/)\.env' | grep -v '\.env\.exemple$' || true)
+          [ -z "$trouves" ] || { echo "Fichier .env dans Git : $trouves"; exit 1; }
