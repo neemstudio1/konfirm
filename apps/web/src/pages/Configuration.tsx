@@ -601,7 +601,13 @@ export function Boutiques() {
       {!boutiques.donnees && <Chargement />}
       {boutiques.donnees?.length === 0 && (
         <Card>
-          <Empty text="Aucune boutique pour l’instant. Clique sur « Connecter Shopify »." />
+          <Empty
+            text={
+              gerer
+                ? 'Aucune boutique pour l’instant. Clique sur « Connecter Shopify ».'
+                : 'Aucune boutique pour l’instant. Seuls le propriétaire et l’administrateur peuvent en connecter une.'
+            }
+          />
         </Card>
       )}
       <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(300px,1fr))]">
