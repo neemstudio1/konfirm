@@ -20,6 +20,9 @@ services:
     environment:
       ENVIRONNEMENT: local
       WATCHFILES_FORCE_POLLING: "true"
+      # Adresses publiques, reprises des réglages du web : rien à recopier dans le .env.
+      SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+      URL_WEB: http://localhost:${PORT_WEB:-8080}
     volumes:
       - ./apps/api/src:/app/apps/api/src
       - ./packages/chiffres/src:/app/packages/chiffres/src

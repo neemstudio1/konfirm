@@ -6,7 +6,13 @@ from konfirm_db.migrer import ErreurMigration, migrer
 
 
 def test_socle_et_relance_sans_effet(url_bd: str) -> None:
-    assert migrer(url_bd) == ["0001_socle.sql", "0002_file_de_taches.sql", "0003_comptes.sql"]
+    assert migrer(url_bd) == [
+        "0001_socle.sql",
+        "0002_file_de_taches.sql",
+        "0003_comptes.sql",
+        "0004_configuration.sql",
+        "0005_marches_identifiant.sql",
+    ]
     assert migrer(url_bd) == []
     with psycopg.connect(url_bd) as cx:
         niches = cx.execute("select id, nom from niches order by id").fetchall()
@@ -23,11 +29,19 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
     assert types == (13,)
     # rien de technique dans le schéma exposé, et la RLS partout
     assert sorted(t[0] for t in tables) == [
+        "agences",
+        "boutiques",
+        "comptes_tresorerie",
+        "couts_marche",
         "invitations",
         "journal_audit",
+        "marches",
         "membres",
         "niches",
+        "objectifs",
         "organisations",
+        "reglages",
+        "transitaires",
         "utilisateurs",
     ]
     assert all(t[1] for t in tables)

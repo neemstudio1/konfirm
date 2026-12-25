@@ -1,0 +1,559 @@
+"""J04 : configuration du business. Chaque requête est limitée à l'organisation courante
+(en plus de la RLS, qui laisse voir toutes les organisations dont on est membre)."""
+
+import json
+from datetime import date
+from decimal import Decimal
+from typing import Annotated, Any, Literal, LiteralString
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from konfirm_chiffres.couts import Agence, CoutMarche, couts_pays
+from konfirm_db.droits import Droit
+from psycopg import sql
+from pydantic import BaseModel, Field
+
+from konfirm_api.erreurs import traduire_erreurs_bd
+from konfirm_api.securite import Connexion, Membre, bd, exige_droit, journaliser
+
+routeur = APIRouter()
+
+Requete = LiteralString | sql.SQL | sql.Composed
+
+Voir = Annotated[Membre, Depends(exige_droit(Droit.CONFIGURATION_VOIR))]
+Modifier = Annotated[Membre, Depends(exige_droit(Droit.CONFIGURATION_MODIFIER))]
+VoirTresorerie = Annotated[Membre, Depends(exige_droit(Droit.TRESORERIE_VOIR))]
+GererTresorerie = Annotated[Membre, Depends(exige_droit(Droit.TRESORERIE_GERER))]
+Bd = Annotated[Connexion, Depends(bd)]
+
+Montant = Annotated[int, Field(ge=0, le=100_000_000_000)]
+Pourcentage = Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)]
+INTROUVABLE = HTTPException(status.HTTP_404_NOT_FOUND, "Introuvable")
+
+
+async def lignes(cx: Connexion, requete: Requete, params: tuple[Any, ...]) -> list[dict[str, Any]]:
+    return await (await cx.execute(requete, params)).fetchall()
+
+
+async def une(cx: Connexion, requete: Requete, params: tuple[Any, ...]) -> dict[str, Any]:
+    ligne = await (await cx.execute(requete, params)).fetchone()
+    if ligne is None:
+        raise INTROUVABLE
+    return ligne
+
+
+def affectations(champs: dict[str, Any]) -> sql.Composed:
+    return sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(c)) for c in champs)
+
+
+async def inserer(cx: Connexion, table: str, champs: dict[str, Any]) -> dict[str, Any]:
+    """INSERT des colonnes données ; les noms viennent des modèles pydantic, pas de la requête."""
+    requete = sql.SQL("insert into {} ({}) values ({}) returning id").format(
+        sql.Identifier(table),
+        sql.SQL(", ").join(map(sql.Identifier, champs)),
+        sql.SQL(", ").join(sql.Placeholder() * len(champs)),
+    )
+    return await une(cx, requete, tuple(champs.values()))
+
+
+async def verifier_marche(cx: Connexion, membre: Membre, marche_id: UUID) -> None:
+    """Le marché doit appartenir à l'organisation courante."""
+    await une(
+        cx,
+        "select 1 from marches where id = %s and organisation_id = %s",
+        (marche_id, membre.organisation_id),
+    )
+
+
+async def modifier(
+    cx: Connexion,
+    membre: Membre,
+    table: str,
+    objet: str,
+    objet_id: UUID,
+    champs: dict[str, Any],
+    filtre: sql.SQL,
+) -> None:
+    """UPDATE des seules colonnes envoyées, limité à l'organisation courante."""
+    if not champs:
+        return
+    avant = await une(
+        cx,
+        sql.SQL("select * from {} t where t.id = %s and ").format(sql.Identifier(table)) + filtre,
+        (objet_id, membre.organisation_id),
+    )
+    requete = (
+        sql.SQL("update {} t set {} where t.id = %s and ").format(
+            sql.Identifier(table), affectations(champs)
+        )
+        + filtre
+        + sql.SQL(" returning t.id")
+    )
+    async with traduire_erreurs_bd():
+        ligne = await (
+            await cx.execute(requete, (*champs.values(), objet_id, membre.organisation_id))
+        ).fetchone()
+    if ligne is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Ton rôle ne permet pas cette action")
+    await journaliser(
+        cx, membre, "modifier", objet, objet_id, {c: avant.get(c) for c in champs}, champs
+    )
+
+
+PAR_ORGANISATION = sql.SQL("t.organisation_id = %s")
+PAR_MARCHE = sql.SQL("t.marche_id in (select id from marches where organisation_id = %s)")
+
+
+# --- Marchés -------------------------------------------------------------------
+
+
+@routeur.get("/pays")
+async def pays_disponibles(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
+    """Les 15 pays, avec ceux déjà créés par l'organisation."""
+    return await lignes(
+        cx,
+        "select r.code, r.nom, r.devise, r.fuseau, r.indicatif, r.langue,"
+        " exists (select 1 from marches m where m.code = r.code and m.organisation_id = %s)"
+        " as deja_cree from technique.marches_reference r order by r.ordre",
+        (membre.organisation_id,),
+    )
+
+
+@routeur.get("/marches")
+async def marches(membre: Voir, cx: Bd, actifs: bool = False) -> list[dict[str, Any]]:
+    """`actifs=true` : la liste des filtres et de la carte (marchés en pause exclus)."""
+    return await lignes(
+        cx,
+        "select m.id, m.code, m.nom, m.actif, m.langue, m.devise, m.taux_vers_xof, m.fuseau,"
+        " m.indicatif, m.villes from marches m"
+        " join technique.marches_reference r using (code)"
+        " where m.organisation_id = %s and (m.actif or not %s) order by r.ordre",
+        (membre.organisation_id, actifs),
+    )
+
+
+class NouveauMarche(BaseModel):
+    code: str = Field(pattern="^[A-Z]{2}$")
+
+
+@routeur.post("/marches", status_code=status.HTTP_201_CREATED)
+async def creer_marche(corps: NouveauMarche, membre: Modifier, cx: Bd) -> dict[str, Any]:
+    async with traduire_erreurs_bd(doublon="Ce pays est déjà dans tes marchés"):
+        ligne = await une(
+            cx,
+            "insert into marches (organisation_id, code) values (%s, %s) returning id",
+            (membre.organisation_id, corps.code),
+        )
+    await journaliser(cx, membre, "creer", "marche", ligne["id"], None, {"code": corps.code})
+    return ligne
+
+
+class MarcheModifie(BaseModel):
+    actif: bool | None = None
+    langue: Literal["fr", "en"] | None = None
+    taux_vers_xof: Decimal | None = Field(default=None, gt=0, max_digits=14, decimal_places=6)
+    villes: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = None
+
+
+@routeur.patch("/marches/{marche_id}")
+async def modifier_marche(
+    marche_id: UUID, corps: MarcheModifie, membre: Modifier, cx: Bd
+) -> dict[str, bool]:
+    champs = corps.model_dump(exclude_unset=True, exclude_none=True)
+    await modifier(cx, membre, "marches", "marche", marche_id, champs, PAR_ORGANISATION)
+    return {"ok": True}
+
+
+# --- Coûts par marché -------------------------------------------------------------
+
+
+@routeur.get("/couts-marche")
+async def couts_marche(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
+    return await lignes(
+        cx,
+        "select c.id, c.marche_id, m.code, c.livraison, c.colis_refuse, c.commission_pct,"
+        " c.valide_depuis from couts_marche c join marches m on m.id = c.marche_id"
+        " where m.organisation_id = %s order by m.code, c.valide_depuis desc",
+        (membre.organisation_id,),
+    )
+
+
+class NouveauCout(BaseModel):
+    marche_id: UUID
+    livraison: Montant
+    colis_refuse: Montant
+    commission_pct: Pourcentage = Decimal(0)
+    valide_depuis: date | None = None
+
+
+@routeur.post("/couts-marche", status_code=status.HTTP_201_CREATED)
+async def creer_cout(corps: NouveauCout, membre: Modifier, cx: Bd) -> dict[str, Any]:
+    """Un nouveau tarif à partir d'une date : l'ancien reste pour l'historique."""
+    await verifier_marche(cx, membre, corps.marche_id)
+    async with traduire_erreurs_bd(doublon="Un tarif existe déjà à cette date : modifie-le"):
+        ligne = await une(
+            cx,
+            "insert into couts_marche (marche_id, livraison, colis_refuse, commission_pct,"
+            " valide_depuis) values (%s, %s, %s, %s, coalesce(%s, current_date)) returning id",
+            (
+                corps.marche_id,
+                corps.livraison,
+                corps.colis_refuse,
+                corps.commission_pct,
+                corps.valide_depuis,
+            ),
+        )
+    await journaliser(cx, membre, "creer", "cout_marche", ligne["id"], None, corps.model_dump())
+    return ligne
+
+
+class CoutModifie(BaseModel):
+    livraison: Montant | None = None
+    colis_refuse: Montant | None = None
+    commission_pct: Pourcentage | None = None
+
+
+@routeur.patch("/couts-marche/{cout_id}")
+async def modifier_cout(
+    cout_id: UUID, corps: CoutModifie, membre: Modifier, cx: Bd
+) -> dict[str, bool]:
+    champs = corps.model_dump(exclude_unset=True, exclude_none=True)
+    await modifier(cx, membre, "couts_marche", "cout_marche", cout_id, champs, PAR_MARCHE)
+    return {"ok": True}
+
+
+@routeur.get("/couts-pays")
+async def couts_par_pays(membre: Voir, cx: Bd, le: date | None = None) -> list[dict[str, Any]]:
+    """Ce que coûte une commande dans chaque marché, agence active comprise (couts_pays)."""
+    jour = le or date.today()  # noqa: DTZ011
+    les_marches = await marches(membre, cx)
+    couts = [
+        CoutMarche(
+            c["marche_id"],
+            c["livraison"],
+            c["colis_refuse"],
+            c["commission_pct"],
+            c["valide_depuis"],
+        )  # fmt: skip
+        for c in await couts_marche(membre, cx)
+    ]
+    agences = [
+        Agence(
+            a["id"],
+            a["marche_id"],
+            a["active"],
+            a["cree_le"],
+            a["livraison"],
+            a["colis_refuse"],
+            a["commission_pct"],
+            a["frais_par_commande"],
+        )  # fmt: skip
+        for a in await liste_agences(membre, cx)
+    ]
+    resultat = []
+    for m in les_marches:
+        c = couts_pays(m["id"], couts, agences, jour)
+        resultat.append(
+            {
+                "marche_id": m["id"],
+                "code": m["code"],
+                "livraison": c.livraison,
+                "colis_refuse": c.colis_refuse,
+                "commission_pct": c.commission_pct,
+                "source": c.source,
+                "agence_id": c.agence_id,
+            }
+        )
+    return resultat
+
+
+# --- Agences -------------------------------------------------------------------------
+
+
+@routeur.get("/agences")
+async def liste_agences(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
+    return await lignes(
+        cx,
+        "select a.*, m.code as marche from agences a join marches m on m.id = a.marche_id"
+        " where m.organisation_id = %s order by m.code, a.cree_le",
+        (membre.organisation_id,),
+    )
+
+
+class ChampsAgence(BaseModel):
+    nom: str | None = Field(default=None, min_length=1, max_length=120)
+    type: Literal["agence", "equipe"] | None = None
+    contact: str | None = Field(default=None, max_length=300)
+    delai_reversement_jours: int | None = Field(default=None, ge=0, le=365)
+    stockage_par_unite_mois: Montant | None = None
+    livraison: Montant | None = None
+    colis_refuse: Montant | None = None
+    commission_pct: Pourcentage | None = None
+    frais_par_commande: Montant | None = None
+    active: bool | None = None
+
+
+class NouvelleAgence(ChampsAgence):
+    marche_id: UUID
+    nom: str = Field(min_length=1, max_length=120)
+
+
+@routeur.post("/agences", status_code=status.HTTP_201_CREATED)
+async def creer_agence(corps: NouvelleAgence, membre: Modifier, cx: Bd) -> dict[str, Any]:
+    await verifier_marche(cx, membre, corps.marche_id)
+    champs = corps.model_dump(exclude_none=True)
+    async with traduire_erreurs_bd():
+        ligne = await inserer(cx, "agences", champs)
+    await journaliser(cx, membre, "creer", "agence", ligne["id"], None, champs)
+    return ligne
+
+
+@routeur.patch("/agences/{agence_id}")
+async def modifier_agence(
+    agence_id: UUID, corps: ChampsAgence, membre: Modifier, cx: Bd
+) -> dict[str, bool]:
+    champs = corps.model_dump(exclude_unset=True, exclude_none=True)
+    await modifier(cx, membre, "agences", "agence", agence_id, champs, PAR_MARCHE)
+    return {"ok": True}
+
+
+# --- Transitaires ----------------------------------------------------------------------
+
+
+@routeur.get("/transitaires")
+async def transitaires(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
+    return await lignes(
+        cx,
+        "select * from transitaires where organisation_id = %s order by cree_le",
+        (membre.organisation_id,),
+    )
+
+
+class ChampsTransitaire(BaseModel):
+    nom: str | None = Field(default=None, min_length=1, max_length=120)
+    pays_depart: str | None = Field(default=None, min_length=1, max_length=80)
+    contact: str | None = Field(default=None, max_length=300)
+    marches: list[Annotated[str, Field(pattern="^[A-Z]{2}$")]] | None = None
+    avion_prix_kg: Montant | None = None
+    avion_jours: int | None = Field(default=None, ge=0, le=365)
+    bateau_prix_cbm: Montant | None = None
+    bateau_jours: int | None = Field(default=None, ge=0, le=365)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class NouveauTransitaire(ChampsTransitaire):
+    nom: str = Field(min_length=1, max_length=120)
+    pays_depart: str = Field(min_length=1, max_length=80)
+
+
+@routeur.post("/transitaires", status_code=status.HTTP_201_CREATED)
+async def creer_transitaire(corps: NouveauTransitaire, membre: Modifier, cx: Bd) -> dict[str, Any]:
+    champs = {"organisation_id": membre.organisation_id, **corps.model_dump(exclude_none=True)}
+    async with traduire_erreurs_bd():
+        ligne = await inserer(cx, "transitaires", champs)
+    await journaliser(cx, membre, "creer", "transitaire", ligne["id"], None, champs)
+    return ligne
+
+
+@routeur.patch("/transitaires/{transitaire_id}")
+async def modifier_transitaire(
+    transitaire_id: UUID, corps: ChampsTransitaire, membre: Modifier, cx: Bd
+) -> dict[str, bool]:
+    champs = corps.model_dump(exclude_unset=True, exclude_none=True)
+    await modifier(
+        cx, membre, "transitaires", "transitaire", transitaire_id, champs, PAR_ORGANISATION
+    )
+    return {"ok": True}
+
+
+# --- Boutiques ------------------------------------------------------------------------------
+
+
+@routeur.get("/boutiques")
+async def boutiques(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
+    """Jamais les secrets : la base ne les laisse pas lire à ce rôle."""
+    return await lignes(
+        cx,
+        "select id, nom, initiales, domaine_shopify, marches, mode, connectee_le, cree_le"
+        " from boutiques where organisation_id = %s order by cree_le",
+        (membre.organisation_id,),
+    )
+
+
+Domaine = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*\.myshopify\.com$", max_length=120)]
+
+
+class ChampsBoutique(BaseModel):
+    nom: str | None = Field(default=None, min_length=1, max_length=120)
+    initiales: str | None = Field(default=None, max_length=4)
+    domaine_shopify: Domaine | None = None
+    marches: list[Annotated[str, Field(pattern="^[A-Z]{2}$")]] | None = None
+
+
+class NouvelleBoutique(ChampsBoutique):
+    nom: str = Field(min_length=1, max_length=120)
+    domaine_shopify: Domaine
+
+
+@routeur.post("/boutiques", status_code=status.HTTP_201_CREATED)
+async def creer_boutique(corps: NouvelleBoutique, membre: Modifier, cx: Bd) -> dict[str, Any]:
+    champs = {"organisation_id": membre.organisation_id, **corps.model_dump(exclude_none=True)}
+    async with traduire_erreurs_bd(doublon="Cette boutique est déjà enregistrée"):
+        ligne = await inserer(cx, "boutiques", champs)
+    await journaliser(cx, membre, "creer", "boutique", ligne["id"], None, champs)
+    return ligne
+
+
+@routeur.patch("/boutiques/{boutique_id}")
+async def modifier_boutique(
+    boutique_id: UUID, corps: ChampsBoutique, membre: Modifier, cx: Bd
+) -> dict[str, bool]:
+    champs = corps.model_dump(exclude_unset=True, exclude_none=True)
+    if not champs:
+        return {"ok": True}
+    # Pas de « select * » sur boutiques : les colonnes secrètes ne sont pas lisibles.
+    requete = sql.SQL("update boutiques set {} where id = %s and organisation_id = %s returning id")
+    async with traduire_erreurs_bd(doublon="Cette boutique est déjà enregistrée"):
+        ligne = await (
+            await cx.execute(
+                requete.format(affectations(champs)),
+                (*champs.values(), boutique_id, membre.organisation_id),
+            )
+        ).fetchone()
+    if ligne is None:
+        raise INTROUVABLE
+    await journaliser(cx, membre, "modifier", "boutique", boutique_id, None, champs)
+    return {"ok": True}
+
+
+# --- Comptes de trésorerie --------------------------------------------------------------------
+
+
+@routeur.get("/comptes")
+async def comptes(membre: VoirTresorerie, cx: Bd) -> list[dict[str, Any]]:
+    return await lignes(
+        cx,
+        "select c.*, m.code as marche from comptes_tresorerie c"
+        " join marches m on m.id = c.marche_id where m.organisation_id = %s"
+        " order by m.code, c.nom",
+        (membre.organisation_id,),
+    )
+
+
+class ChampsCompte(BaseModel):
+    type: Literal["mobile_money", "banque"] | None = None
+    nom: str | None = Field(default=None, min_length=1, max_length=120)
+    solde_ouverture: int | None = Field(default=None, ge=-100_000_000_000, le=100_000_000_000)
+    defaut_payer: bool | None = None
+    defaut_recevoir: bool | None = None
+    ferme: bool | None = None
+
+
+class NouveauCompte(ChampsCompte):
+    marche_id: UUID
+    type: Literal["mobile_money", "banque"]
+    nom: str = Field(min_length=1, max_length=120)
+    ferme: None = None
+
+
+@routeur.post("/comptes", status_code=status.HTTP_201_CREATED)
+async def creer_compte(corps: NouveauCompte, membre: GererTresorerie, cx: Bd) -> dict[str, Any]:
+    await verifier_marche(cx, membre, corps.marche_id)
+    champs = corps.model_dump(exclude_none=True)
+    async with traduire_erreurs_bd(doublon="Ce pays a déjà un compte par défaut"):
+        ligne = await inserer(cx, "comptes_tresorerie", champs)
+    await journaliser(cx, membre, "creer", "compte", ligne["id"], None, champs)
+    return ligne
+
+
+@routeur.patch("/comptes/{compte_id}")
+async def modifier_compte(
+    compte_id: UUID, corps: ChampsCompte, membre: GererTresorerie, cx: Bd
+) -> dict[str, bool]:
+    champs = corps.model_dump(exclude_unset=True, exclude_none=True)
+    async with traduire_erreurs_bd(doublon="Ce pays a déjà un compte par défaut"):
+        await modifier(cx, membre, "comptes_tresorerie", "compte", compte_id, champs, PAR_MARCHE)
+    return {"ok": True}
+
+
+# --- Réglages et objectifs ---------------------------------------------------------------------
+
+
+@routeur.get("/reglages")
+async def reglages(membre: Voir, cx: Bd) -> dict[str, Any]:
+    return await une(
+        cx, "select * from reglages where organisation_id = %s", (membre.organisation_id,)
+    )
+
+
+class ReglagesModifies(BaseModel):
+    seuil_low: Montant | None = None
+    seuil_middle: Montant | None = None
+    couverture_reappro_semaines: Decimal | None = Field(
+        default=None, gt=0, max_digits=4, decimal_places=1
+    )
+    jours_preparation: int | None = Field(default=None, ge=0, le=60)
+    objectif_confirmation: Decimal | None = Field(
+        default=None, ge=0, le=100, max_digits=4, decimal_places=1
+    )
+    objectif_livraison: Decimal | None = Field(
+        default=None, ge=0, le=100, max_digits=4, decimal_places=1
+    )
+    seuil_confiance_agent: Decimal | None = Field(
+        default=None, ge=0, le=1, max_digits=3, decimal_places=2
+    )
+    depense_ia_max_jour: Montant | None = None
+
+
+@routeur.patch("/reglages")
+async def modifier_reglages(corps: ReglagesModifies, membre: Modifier, cx: Bd) -> dict[str, bool]:
+    champs = corps.model_dump(exclude_unset=True, exclude_none=True)
+    if not champs:
+        return {"ok": True}
+    avant = await reglages(membre, cx)
+    requete = sql.SQL("update reglages set {} where organisation_id = %s")
+    async with traduire_erreurs_bd():
+        await cx.execute(
+            requete.format(affectations(champs)), (*champs.values(), membre.organisation_id)
+        )
+    await journaliser(
+        cx, membre, "modifier", "reglages", None, {c: avant.get(c) for c in champs}, champs
+    )
+    return {"ok": True}
+
+
+@routeur.get("/objectifs")
+async def objectifs(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
+    return await lignes(
+        cx,
+        "select id, mois, benefice_vise, ca_vise_par_pays from objectifs"
+        " where organisation_id = %s order by mois desc",
+        (membre.organisation_id,),
+    )
+
+
+class Objectif(BaseModel):
+    benefice_vise: Montant | None = None
+    ca_vise_par_pays: dict[Annotated[str, Field(pattern="^[A-Z]{2}$")], Montant] = {}
+
+
+@routeur.put("/objectifs/{mois}")
+async def fixer_objectif(mois: date, corps: Objectif, membre: Modifier, cx: Bd) -> dict[str, Any]:
+    """`mois` : n'importe quel jour du mois, ramené au 1er."""
+    premier = mois.replace(day=1)
+    async with traduire_erreurs_bd():
+        ligne = await une(
+            cx,
+            "insert into objectifs (organisation_id, mois, benefice_vise, ca_vise_par_pays)"
+            " values (%s, %s, %s, %s) on conflict (organisation_id, mois) do update"
+            " set benefice_vise = excluded.benefice_vise,"
+            " ca_vise_par_pays = excluded.ca_vise_par_pays returning id",
+            (
+                membre.organisation_id,
+                premier,
+                corps.benefice_vise,
+                json.dumps(corps.ca_vise_par_pays),
+            ),
+        )
+    await journaliser(cx, membre, "fixer", "objectif", ligne["id"], None, corps.model_dump())
+    return ligne

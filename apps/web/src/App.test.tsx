@@ -1,14 +1,88 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { Session } from '@supabase/supabase-js'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, test } from 'vitest'
 import { AppRoutes } from './App'
+import type { Api } from './lib/api'
+import { Contexte, type ContexteSession, type Droit } from './lib/session'
 import { NAV, QUICK, ROUTES, SAISIE } from './navigation'
 
-function ouvrir(chemin: string) {
+const TOUS: Droit[] = [
+  'equipe.voir',
+  'equipe.gerer',
+  'organisation.modifier',
+  'audit.voir',
+  'organisation.supprimer',
+  'configuration.voir',
+  'configuration.modifier',
+  'tresorerie.voir',
+  'tresorerie.gerer',
+]
+
+// Fausse API : des listes vides, et les quelques objets attendus par les écrans.
+const REPONSES: Record<string, unknown> = {
+  '/moi': {
+    profil: { email: 'awa@exemple.com', nom: 'Awa', langue: 'fr' },
+    fournisseurs: ['google'],
+  },
+  '/organisations/courante': {
+    organisation: { nom: 'Neem Shop', fuseau: 'Africa/Abidjan', debut_semaine: 3 },
+    droits: TOUS,
+  },
+  '/config/reglages': { seuil_low: 15000, seuil_middle: 29900 },
+  '/config/marches': [
+    {
+      id: 'm1',
+      code: 'CI',
+      nom: "Côte d'Ivoire",
+      actif: true,
+      langue: 'fr',
+      devise: 'XOF',
+      taux_vers_xof: '1',
+      fuseau: 'Africa/Abidjan',
+      indicatif: '+225',
+      villes: [],
+    },
+  ],
+  '/config/couts-pays': [
+    {
+      marche_id: 'm1',
+      code: 'CI',
+      livraison: 2200,
+      colis_refuse: 1000,
+      commission_pct: '3',
+      source: 'agence',
+      agence_id: 'a1',
+    },
+  ],
+}
+const fausseApi: Api = async <T,>(chemin: string) => (REPONSES[chemin] ?? []) as T
+
+function contexte(p: Partial<ContexteSession> = {}): ContexteSession {
+  const org = { id: 'o1', nom: 'Neem Shop', role: 'proprietaire' as const }
+  return {
+    pret: true,
+    session: { user: { id: 'u1', email: 'awa@exemple.com' } } as Session,
+    organisations: [org],
+    organisation: org,
+    droits: TOUS,
+    supabase: null,
+    api: fausseApi,
+    peut: (d) => (p.droits ?? TOUS).includes(d),
+    choisir: () => undefined,
+    recharger: async () => undefined,
+    deconnecter: async () => undefined,
+    ...p,
+  }
+}
+
+function ouvrir(chemin: string, session: Partial<ContexteSession> = {}) {
   return render(
-    <MemoryRouter initialEntries={[chemin]}>
-      <AppRoutes />
-    </MemoryRouter>,
+    <Contexte.Provider value={contexte(session)}>
+      <MemoryRouter initialEntries={[chemin]}>
+        <AppRoutes />
+      </MemoryRouter>
+    </Contexte.Provider>,
   )
 }
 const titre = () => screen.getByRole('heading', { level: 1 }).textContent
@@ -78,5 +152,58 @@ describe('coquille', () => {
     const avant = screen.getAllByRole('complementary').length
     fireEvent.click(screen.getByRole('button', { name: 'Menu' }))
     expect(screen.getAllByRole('complementary').length).toBe(avant + 1)
+  })
+})
+
+describe('connexion et organisation', () => {
+  test('sans session, toute page renvoie à la connexion, avec le bouton Google', () => {
+    ouvrir('/equipe', { session: null, organisation: null, organisations: [] })
+    expect(titre()).toBe('Content de te revoir')
+    expect(screen.getByRole('button', { name: 'Continuer avec Google' })).toBeTruthy()
+  })
+
+  test('sans organisation, on arrive sur sa création', () => {
+    ouvrir('/', { organisation: null, organisations: [] })
+    expect(titre()).toBe('Bienvenue sur Konfirm')
+  })
+
+  test('l’inscription et le mot de passe oublié sont accessibles sans compte', () => {
+    const vide = { session: null, organisation: null, organisations: [] }
+    const a = ouvrir('/inscription', vide)
+    expect(screen.getByRole('button', { name: 'Continuer avec Google' })).toBeTruthy()
+    a.unmount()
+    ouvrir('/mot-de-passe-oublie', vide)
+    expect(titre()).toBe('Mot de passe oublié')
+  })
+
+  test('une invitation sans compte propose de se connecter ou de s’inscrire', () => {
+    ouvrir('/invitation/abc', { session: null, organisation: null, organisations: [] })
+    expect(titre()).toBe('Tu es invité sur Konfirm')
+    expect(screen.getByRole('link', { name: 'Créer mon compte' })).toBeTruthy()
+  })
+
+  test('l’en-tête montre l’organisation et permet de se déconnecter', () => {
+    ouvrir('/')
+    expect(screen.getByText('Neem Shop')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Se déconnecter' })).toBeTruthy()
+  })
+})
+
+describe('configuration', () => {
+  test('marchés : les coûts appliqués viennent de l’API, agence comprise', async () => {
+    ouvrir('/marches')
+    await waitFor(() => expect(screen.getByText('Tarifs de l’agence active')).toBeTruthy())
+    expect(screen.getByText('2 200 F')).toBeTruthy()
+  })
+
+  test('sans le droit de modifier, pas de bouton pour ajouter', async () => {
+    ouvrir('/agences', { droits: ['configuration.voir'] })
+    await waitFor(() => expect(screen.getByText('Aucune agence pour l’instant.')).toBeTruthy())
+    expect(screen.queryByRole('button', { name: /Nouvelle agence/ })).toBeNull()
+  })
+
+  test('la trésorerie reste fermée sans son droit', () => {
+    ouvrir('/comptes', { droits: ['configuration.voir'] })
+    expect(screen.getByText('Ton rôle ne donne pas accès à la trésorerie.')).toBeTruthy()
   })
 })

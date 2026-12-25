@@ -1,5 +1,5 @@
 ---
-title: "Konfirm · base complète (tables validées)"
+title: "Konfirm · base complète (tables validées et J04 à valider)"
 ---
 classDiagram
   direction LR
@@ -106,4 +106,126 @@ classDiagram
   role_membre <.. invitations : role
 
   note for membres "Classe d'association entre utilisateurs et organisations : cardinalités aux bouts des entités, aucune du côté de membres"
-  note for organisations "RLS sur chaque table qui a organisation_id"
+  note for organisations "RLS : par organisation_id, ou par le marché pour couts_marche, agences et comptes_tresorerie"
+
+  %% ---- J04 · configuration ----
+
+  class type_compte {
+    <<enum · déjà validée (0001)>>
+    mobile_money
+    banque
+  }
+  class marches {
+    <<J04 · à valider>>
+    uuid id PK défaut auto
+    uuid organisation_id FK obligatoire · supprimé avec
+    text code obligatoire · CI, SN, CM, MA…
+    text nom obligatoire
+    boolean actif obligatoire · défaut true
+    text langue obligatoire · défaut 'fr'
+    text devise obligatoire · défaut 'XOF'
+    numeric taux_vers_xof précision 14,6 · obligatoire · défaut 1 · taux fixe saisi
+    text fuseau obligatoire
+    text indicatif obligatoire
+    text[] villes obligatoire · défaut vide
+    unique(organisation_id, code)
+  }
+  class couts_marche {
+    <<J04 · à valider>>
+    uuid id PK défaut auto
+    uuid marche_id FK obligatoire · supprimé avec
+    bigint livraison obligatoire · défaut 0 · par commande livrée
+    bigint colis_refuse obligatoire · défaut 0 · coût d'un retour
+    numeric commission_pct précision 5,2 · obligatoire · défaut 0 · % de l'encaissé
+    date valide_depuis obligatoire · défaut aujourd'hui
+  }
+  class boutiques {
+    <<J04 · à valider>>
+    uuid id PK défaut auto
+    uuid organisation_id FK obligatoire · supprimé avec
+    text nom obligatoire
+    text initiales
+    text domaine_shopify obligatoire
+    text[] marches obligatoire · défaut vide · codes pays
+    text secret_webhook_chiffre · webhook manuel
+    text jeton_app_chiffre · connexion Shopify
+    text mode obligatoire · défaut 'webhook' · webhook ou app
+    timestamptz connectee_le
+    timestamptz cree_le obligatoire · défaut maintenant
+    unique(organisation_id, domaine_shopify)
+  }
+  class agences {
+    <<J04 · à valider>>
+    uuid id PK défaut auto
+    uuid marche_id FK obligatoire · supprimé avec
+    text nom obligatoire
+    text type obligatoire · défaut 'agence' · agence ou equipe
+    text contact
+    int delai_reversement_jours obligatoire · défaut 7
+    bigint stockage_par_unite_mois obligatoire · défaut 0
+    bigint livraison obligatoire · défaut 0 · par commande livrée
+    bigint colis_refuse obligatoire · défaut 0 · coût d'un retour
+    numeric commission_pct précision 5,2 · obligatoire · défaut 0
+    bigint frais_par_commande obligatoire · défaut 0 · ajouté à la livraison
+    boolean active obligatoire · défaut true
+    timestamptz cree_le obligatoire · défaut maintenant
+  }
+  class transitaires {
+    <<J04 · à valider>>
+    uuid id PK défaut auto
+    uuid organisation_id FK obligatoire · supprimé avec
+    text nom obligatoire
+    text pays_depart obligatoire · Chine, Dubaï, Turquie…
+    text contact
+    text[] marches obligatoire · défaut vide
+    bigint avion_prix_kg
+    int avion_jours
+    bigint bateau_prix_cbm
+    int bateau_jours
+    text note
+    timestamptz cree_le obligatoire · défaut maintenant
+  }
+  class reglages {
+    <<J04 · à valider>>
+    uuid organisation_id PK FK · supprimé avec
+    bigint seuil_low obligatoire · défaut 15000
+    bigint seuil_middle obligatoire · défaut 29900
+    numeric couverture_reappro_semaines précision 4,1 · obligatoire · défaut 3
+    int jours_preparation obligatoire · défaut 3
+    numeric objectif_confirmation précision 4,1 · obligatoire · défaut 75
+    numeric objectif_livraison précision 4,1 · obligatoire · défaut 65
+    numeric seuil_confiance_agent précision 3,2 · obligatoire · défaut 0.75
+    bigint depense_ia_max_jour obligatoire · défaut 5000
+  }
+  class comptes_tresorerie {
+    <<J04 · à valider>>
+    uuid id PK défaut auto
+    uuid marche_id FK obligatoire · supprimé avec
+    type_compte type obligatoire
+    text nom obligatoire
+    bigint solde_ouverture obligatoire · défaut 0
+    boolean defaut_payer obligatoire · défaut false
+    boolean defaut_recevoir obligatoire · défaut false
+    boolean ferme obligatoire · défaut false
+  }
+  class objectifs {
+    <<J04 · à valider>>
+    uuid id PK défaut auto
+    uuid organisation_id FK obligatoire · supprimé avec
+    date mois obligatoire
+    bigint benefice_vise
+    jsonb ca_vise_par_pays obligatoire · défaut vide
+    unique(organisation_id, mois)
+  }
+
+  organisations "1" <-- "0..*" marches : organisation_id
+  marches "1" <-- "0..*" couts_marche : marche_id
+  organisations "1" <-- "0..*" boutiques : organisation_id
+  marches "1" <-- "0..*" agences : marche_id
+  organisations "1" <-- "0..*" transitaires : organisation_id
+  organisations "1" <-- "0..1" reglages : organisation_id
+  marches "1" <-- "0..*" comptes_tresorerie : marche_id
+  organisations "1" <-- "0..*" objectifs : organisation_id
+  type_compte <.. comptes_tresorerie : type
+
+  note for marches "Créé par l utilisateur : il choisit un des 15 pays, une seule fois par organisation"

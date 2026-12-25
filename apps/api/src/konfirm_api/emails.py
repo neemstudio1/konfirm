@@ -28,6 +28,18 @@ MODELES: dict[str, Modele] = {
         sujet="test Konfirm",
         html="<p>Bonjour $prenom,</p><p>Si tu lis ce message, les e-mails de Konfirm marchent.</p>",
     ),
+    "invitation": Modele(
+        sujet="Tu es invité à rejoindre $organisation sur Konfirm",
+        html=(
+            "<p>Bonjour,</p>"
+            "<p>On t'invite à rejoindre <strong>$organisation</strong> sur Konfirm,"
+            " avec le rôle <strong>$role</strong>.</p>"
+            '<p><a href="$lien">Accepter l\'invitation</a></p>'
+            "<p>Le lien marche une seule fois, pendant 7 jours. Connecte-toi avec l'adresse"
+            " qui a reçu cet e-mail, par mot de passe ou avec Google.</p>"
+            "<p>Si tu ne t'attendais pas à ce message, ignore-le.</p>"
+        ),
+    ),
 }
 
 

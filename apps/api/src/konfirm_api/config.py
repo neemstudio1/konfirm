@@ -18,13 +18,19 @@ class Config(BaseSettings):
     sentry_dsn: SecretStr | None = None
     # Adresse par laquelle Internet joint l'API (ngrok en local, le serveur en production).
     url_publique_api: str = "http://localhost:8000"
+    # Projet Supabase : ses clés publiques servent à vérifier les jetons de connexion.
+    supabase_url: str | None = None
+    # Adresse de l'interface, pour les liens dans les e-mails (invitations).
+    url_web: str = "http://localhost:8080"
 
-    @field_validator("url_publique_api")
+    @field_validator("url_publique_api", "url_web", "supabase_url")
     @classmethod
-    def _sans_barre_finale(cls, valeur: str) -> str:
+    def _sans_barre_finale(cls, valeur: str | None) -> str | None:
+        if valeur is None:
+            return None
         valeur = valeur.strip().rstrip("/")
         if not valeur.startswith(("http://", "https://")):
-            raise ValueError("URL_PUBLIQUE_API doit commencer par http:// ou https://")
+            raise ValueError("une adresse doit commencer par http:// ou https://")
         return valeur
 
     def adresse_publique(self, chemin: str) -> str:
