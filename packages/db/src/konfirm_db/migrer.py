@@ -2,11 +2,13 @@
 
 import hashlib
 import os
+import re
 import sys
 from pathlib import Path
 from typing import LiteralString, cast
 
 import psycopg
+import psycopg.conninfo
 
 DOSSIER = Path(__file__).parent / "migrations"
 VERROU = 7_410_001
@@ -56,13 +58,32 @@ def migrer(url: str, dossier: Path = DOSSIER) -> list[str]:
     return appliquees
 
 
+def masquer(texte: str, url: str) -> str:
+    """Retire de texte l'adresse de la base et tout mot de passe qu'elle contient."""
+    texte = texte.replace(url, "<adresse masquée>")
+    try:
+        mot_de_passe = psycopg.conninfo.conninfo_to_dict(url).get("password")
+    except psycopg.Error:
+        mot_de_passe = None
+    if mot_de_passe:
+        texte = texte.replace(str(mot_de_passe), "••••")
+    return re.sub(r"\w+(\+\w+)?:/*[^\s\"']*@[^\s\"']+", "<adresse masquée>", texte)
+
+
 def principal() -> None:
     """Commande : docker compose run --rm api migrer"""
     url = os.environ.get("DATABASE_URL")
     if not url:
         sys.exit("DATABASE_URL manque dans le fichier .env")
+    if not url.startswith(("postgresql://", "postgres://")):
+        sys.exit(
+            "DATABASE_URL doit commencer par postgresql:// (Supabase > Connect > Session pooler)"
+        )
     try:
         appliquees = migrer(url)
-    except (ErreurMigration, psycopg.Error) as e:
+    except ErreurMigration as e:
         sys.exit(f"Migration arrêtée : {e}")
+    except psycopg.Error as e:
+        # Le message de psycopg peut recopier l'adresse, mot de passe compris : on le masque.
+        sys.exit(f"Migration arrêtée : {masquer(str(e), url)}")
     sys.stdout.write("".join(f"Appliquée : {nom}\n" for nom in appliquees) or "Base déjà à jour.\n")

@@ -25,7 +25,7 @@ create type colonne_action as enum ('afaire','encours','plustard','fait');
 create type urgence as enum ('urgent','important','normal');
 
 -- =====================================================================
--- 1. COMPTES ET ÉQUIPE (8)
+-- 1. COMPTES ET ÉQUIPE (7)
 -- =====================================================================
 create table organisations (
   id uuid primary key default gen_random_uuid(),
@@ -35,13 +35,14 @@ create table organisations (
   debut_semaine smallint not null default 3,              -- 3 = mercredi
   devise_affichage text not null default 'XOF',
   cree_le timestamptz not null default now(),
-  modifie_le timestamptz not null default now()
+  modifie_le timestamptz not null default now()          -- mis à jour par déclencheur (validé le 23 déc.)
 );
 -- utilisateurs : table auth.users de Supabase ; profil applicatif ci-dessous
 create table utilisateurs (
   id uuid primary key,                                     -- = auth.users.id
   email text not null unique,
   nom text,
+  photo_url text,                                          -- photo Google si disponible (validé le 23 déc.)
   langue text not null default 'fr',
   cree_le timestamptz not null default now()
 );
@@ -60,24 +61,19 @@ create table invitations (
   organisation_id uuid not null references organisations(id) on delete cascade,
   email text not null,
   role role_membre not null,
-  jeton_hash text not null,
+  jeton_hash text not null unique,
   expire_le timestamptz not null,
   acceptee_le timestamptz,
-  cree_par uuid references membres(id),
+  cree_par uuid not null references utilisateurs(id),       -- qui a invité (validé le 23 déc.)
   cree_le timestamptz not null default now()
 );
-create table perimetres_membre (                           -- vide = tout le périmètre
-  id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  membre_id uuid not null references membres(id) on delete cascade,
-  boutique_id uuid,                                        -- FK ajoutée après boutiques
-  marche text,
-  check (boutique_id is not null or marche is not null)
-);
+-- une seule invitation en attente par adresse et par organisation (validé le 23 déc.)
+create unique index invitations_en_attente on invitations (organisation_id, lower(email)) where acceptee_le is null;
+-- perimetres_membre : supprimée le 23 déc. (diagramme J03 validé)
 create table journal_audit (
   id bigserial primary key,
   organisation_id uuid not null references organisations(id) on delete cascade,
-  membre_id uuid references membres(id),
+  utilisateur_id uuid references utilisateurs(id),          -- qui ; vide pour l'agent ou le système (validé le 23 déc.)
   acteur text not null default 'humain',                   -- humain | agent | systeme | livreur
   action text not null,
   objet_type text not null,
@@ -148,7 +144,6 @@ create table boutiques (
   cree_le timestamptz not null default now(),
   unique (organisation_id, domaine_shopify)
 );
-alter table perimetres_membre add foreign key (boutique_id) references boutiques(id) on delete cascade;
 create table agences (
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references organisations(id) on delete cascade,
@@ -852,7 +847,6 @@ begin
 end $$;
 -- Règles plus fines à ajouter par module :
 --   - livreur : commandes où livreur_id = son livreur, aucune table d'argent ;
---   - périmètre : boutique_id / marche ∈ perimetres_membre si le membre en a ;
 --   - écritures d'argent et de stock : uniquement via l'API (clé service), pas depuis le navigateur.
 
 -- =====================================================================
