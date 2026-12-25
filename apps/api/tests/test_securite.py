@@ -1,5 +1,6 @@
 """J03 : toute requête exige un jeton Supabase valide ; chacun ne voit que son organisation."""
 
+import time
 from typing import Any
 
 import jwt
@@ -43,7 +44,7 @@ def test_sans_jeton_401(api: TestClient, chemin: str) -> None:
 def test_jetons_refuses(api: TestClient, personne: Any) -> None:
     p = personne("p@exemple.com")
     mauvais = {
-        "expiré": jeton(p.uid, p.email, expire_dans=-10),
+        "expiré": jeton(p.uid, p.email, expire_dans=-120),
         "autre projet": jeton(p.uid, p.email, cle=CLE_AUTRE_PROJET),
         "autre audience": jeton(p.uid, p.email, aud="anon"),
         "autre émetteur": jeton(p.uid, p.email, iss="https://autre.supabase.co/auth/v1"),
@@ -62,6 +63,15 @@ def test_jetons_refuses(api: TestClient, personne: Any) -> None:
         assert "detail" in reponse.json() and j not in reponse.text, raison
     assert api.get("/moi", headers={"Authorization": "Basic abc"}).status_code == 401
     assert p.get("/moi").status_code == 200
+
+
+def test_horloge_de_supabase_en_avance_de_quelques_secondes(api: TestClient, personne: Any) -> None:
+    """Un PC peut retarder de quelques secondes : le jeton paraît émis « dans le futur »."""
+    p = personne("p@exemple.com")
+    en_avance = jeton(p.uid, p.email, decalage=5)
+    assert api.get("/moi", headers={"Authorization": f"Bearer {en_avance}"}).status_code == 200
+    trop_tot = jeton(p.uid, p.email, decalage=300, nbf=int(time.time()) + 300)
+    assert api.get("/moi", headers={"Authorization": f"Bearer {trop_tot}"}).status_code == 401
 
 
 def test_compte_google_accepte_et_ne_voit_que_son_organisation(personne: Any) -> None:

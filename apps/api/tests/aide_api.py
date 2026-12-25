@@ -35,7 +35,7 @@ def jeton(
     fournisseur: str = "email",
     **autres: Any,
 ) -> str:
-    maintenant = int(time.time())
+    maintenant = int(time.time()) + autres.pop("decalage", 0)
     claims = {
         "sub": str(uid),
         "email": email,

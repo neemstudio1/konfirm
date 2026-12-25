@@ -10,6 +10,7 @@
 """
 
 import json
+import logging
 from collections.abc import AsyncIterator, Callable, Coroutine
 from dataclasses import dataclass
 from functools import lru_cache
@@ -25,8 +26,12 @@ from psycopg_pool import AsyncConnectionPool
 
 from konfirm_api.config import lire_config
 
+journal = logging.getLogger("konfirm.securite")
+
 ALGORITHMES = ["ES256"]
 AUDIENCE = "authenticated"
+# Écart d'horloge toléré avec Supabase (un PC ou un conteneur a souvent quelques secondes d'écart).
+TOLERANCE_SECONDES = 30
 
 Connexion = AsyncConnection[DictRow]
 
@@ -50,6 +55,7 @@ class VerificateurJeton:
             algorithms=ALGORITHMES,
             audience=AUDIENCE,
             issuer=self.emetteur,
+            leeway=TOLERANCE_SECONDES,
             options={"require": ["exp", "sub", "aud", "iss"]},
         )
         return claims
@@ -90,6 +96,12 @@ def utilisateur_courant(
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Supabase est injoignable") from e
     except (jwt.PyJWTError, jwt.PyJWKClientError) as e:
         # Ni le jeton ni la raison précise dans la réponse : rien à apprendre pour un attaquant.
+        # Dans le journal du serveur : le type d'erreur et l'algorithme annoncé, jamais le jeton.
+        try:
+            alg = jwt.get_unverified_header(jeton).get("alg")
+        except jwt.PyJWTError:
+            alg = "illisible"
+        journal.warning("jeton refusé : %s (algorithme %s)", type(e).__name__, alg)
         raise NON_CONNECTE from e
     try:
         uid = UUID(str(claims["sub"]))
