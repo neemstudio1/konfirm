@@ -12,6 +12,7 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
         "0003_comptes.sql",
         "0004_configuration.sql",
         "0005_marches_identifiant.sql",
+        "0006_commandes.sql",
     ]
     assert migrer(url_bd) == []
     with psycopg.connect(url_bd) as cx:
@@ -30,19 +31,25 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
     # rien de technique dans le schéma exposé, et la RLS partout
     assert sorted(t[0] for t in tables) == [
         "agences",
+        "boutique_marches",
         "boutiques",
+        "clients",
+        "commandes",
         "comptes_tresorerie",
         "couts_marche",
         "invitations",
         "journal_audit",
+        "lignes_commande",
         "marches",
         "membres",
         "niches",
         "objectifs",
         "organisations",
+        "produits",
         "reglages",
         "transitaires",
         "utilisateurs",
+        "webhooks_recus",
     ]
     assert all(t[1] for t in tables)
 

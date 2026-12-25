@@ -130,19 +130,36 @@ create table couts_marche (                               -- RLS par le marché
   valide_depuis date not null default current_date,
   unique (marche_id, valide_depuis)
 );
-create table boutiques (
+create table boutiques (                                  -- une boutique Shopify connectée (J05, 25 déc.)
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references organisations(id) on delete cascade,
   nom text not null,
   initiales text,
-  domaine_shopify text not null,
-  marches text[] not null default '{}',
-  secret_webhook_chiffre text,                             -- webhook manuel
-  jeton_app_chiffre text,                                  -- connexion de la boutique (OAuth), pas d'app publique
-  mode text not null default 'webhook',                    -- webhook | app (= connexion OAuth)
+  domaine_shopify text not null unique check (domaine_shopify ~ '^[a-z0-9][a-z0-9-]*\.myshopify\.com$'),
+  etat text not null default 'en_attente' check (etat in ('en_attente','connectee','a_reconnecter','deconnectee')),
+  jeton_acces_chiffre text,                                -- 1 h, chiffré ; jamais lu par le navigateur
+  jeton_expire_le timestamptz,
+  jeton_rafraichissement_chiffre text,                     -- 90 jours, chiffré ; jamais lu par le navigateur
+  rafraichissement_expire_le timestamptz,
+  autorisations text[] not null default '{}',
   connectee_le timestamptz,
-  cree_le timestamptz not null default now(),
-  unique (organisation_id, domaine_shopify)
+  deconnectee_le timestamptz,                              -- app désinstallée
+  cree_le timestamptz not null default now()
+);
+create table boutique_marches (                            -- table d'association boutiques – marches
+  boutique_id uuid not null references boutiques(id) on delete cascade,
+  marche_id uuid not null references marches(id) on delete cascade,
+  primary key (boutique_id, marche_id)
+);
+create table webhooks_recus (                              -- journal des webhooks Shopify (Paramètres)
+  id bigserial primary key,
+  boutique_id uuid not null references boutiques(id) on delete cascade,
+  webhook_id text not null,                                -- en-tête X-Shopify-Webhook-Id
+  sujet text not null,                                     -- orders/create, app/uninstalled…
+  doublons int not null default 0,                         -- reçus en plus, ignorés
+  recu_le timestamptz not null default now(),
+  traite_le timestamptz,
+  unique (boutique_id, webhook_id)
 );
 create table agences (                                    -- un seul marché, tarifs inclus ; RLS par le marché
   id uuid primary key default gen_random_uuid(),
@@ -192,46 +209,30 @@ create table niches (                                      -- référentiel glob
 -- =====================================================================
 -- 3. PRODUITS ET TESTS (8)
 -- =====================================================================
-create table produits (
+create table produits (                                   -- un produit appartient à une seule boutique (J05)
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
+  boutique_id uuid not null references boutiques(id) on delete cascade,
+  produit_shopify text,                                    -- n° produit Shopify, pour reconnaître les commandes
   nom text not null,
-  niche_id smallint not null references niches(id),
+  niche_id smallint references niches(id),
   photo_url text,
-  prix_achat bigint not null,
+  prix_achat bigint,
+  prix_vente bigint,
   fournisseur text,
   pays_achat text,
   poids_kg numeric(8,3),
   volume_cbm numeric(10,5),
   transport_prevu mode_transport not null default 'avion',
   phase phase_produit not null default 'test',
-  cree_le timestamptz not null default now()
-);
-create table fiches_boutique_marche (
-  id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  produit_id uuid not null references produits(id) on delete cascade,
-  boutique_id uuid not null references boutiques(id) on delete cascade,
-  marche text not null,
-  prix_vente bigint not null,
-  url text,
-  statut statut_fiche not null default 'test',
-  depuis timestamptz not null default now(),
-  unique (boutique_id, produit_id, marche)
-);
-create table ids_shopify (
-  id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  fiche_id uuid not null references fiches_boutique_marche(id) on delete cascade,
-  boutique_id uuid not null references boutiques(id) on delete cascade,
-  produit_shopify text not null,
-  variante_shopify text,
-  unique (boutique_id, produit_shopify, variante_shopify)
+  a_completer boolean not null default false,              -- créé tout seul depuis une commande Shopify
+  cree_le timestamptz not null default now(),
+  unique (boutique_id, produit_shopify),
+  check (a_completer or (niche_id is not null and prix_achat is not null))
 );
 create table tests (
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references organisations(id) on delete cascade,
-  fiche_id uuid not null references fiches_boutique_marche(id) on delete cascade,
+  produit_id uuid not null references produits(id) on delete cascade  -- était la fiche, à revoir au module,
   debut timestamptz not null default now(),
   budget bigint not null default 0,
   leads_facebook int,
@@ -269,9 +270,9 @@ create table mediatheque (
 -- =====================================================================
 -- 4. COMMANDES ET CLIENTS (9)
 -- =====================================================================
-create table clients (
+create table clients (                                    -- clients d'une boutique (J05)
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
+  boutique_id uuid not null references boutiques(id) on delete cascade,
   telephone text not null,                                 -- E.164
   nom text,
   villes text[] not null default '{}',
@@ -280,17 +281,15 @@ create table clients (
   sans_whatsapp boolean not null default false,
   stop boolean not null default false,                     -- a écrit STOP
   cree_le timestamptz not null default now(),
-  unique (organisation_id, telephone)
+  unique (boutique_id, telephone)
 );
-create table commandes (
+create table commandes (                                   -- organisation retrouvée par la boutique
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  boutique_id uuid not null references boutiques(id),
+  boutique_id uuid not null references boutiques(id),      -- jamais supprimée avec la boutique : c'est un fait
   shopify_id text not null,
   numero text,
-  fiche_id uuid references fiches_boutique_marche(id),    -- null tant que le produit est inconnu
-  marche text not null,
-  client_id uuid not null references clients(id),
+  produit_id uuid not null references produits(id),        -- produit principal ; même boutique (déclencheur)
+  client_id uuid not null references clients(id),          -- même boutique (déclencheur)
   adresse text, ville text,
   unites int not null default 1 check (unites > 0),
   montant bigint not null,                                 -- encaissé attendu (réel à la livraison)
@@ -300,10 +299,7 @@ create table commandes (
   en_test boolean not null default false,
   recue_le timestamptz not null,
   livree_le timestamptz,
-  agence_id uuid references agences(id),
-  livreur_id uuid,                                         -- FK après livreurs
-  lot_id uuid,                                             -- FK après lots_livraison
-  assignee_id uuid references membres(id),
+  agence_id uuid references agences(id),                   -- le pays vient de l'agence (ou du marché unique de la boutique)
   utm_source text, utm_campaign text, crea text,
   risque smallint not null default 0,
   relances int not null default 0,
@@ -312,29 +308,17 @@ create table commandes (
   modifie_le timestamptz not null default now(),
   unique (boutique_id, shopify_id)                         -- idempotence du webhook
 );
-create index on commandes (organisation_id, recue_le);
-create index on commandes (organisation_id, livree_le) where livree_le is not null;
-create index on commandes (organisation_id, statut);
+create index on commandes (boutique_id, recue_le);
+create index on commandes (boutique_id, livree_le) where livree_le is not null;
+create index on commandes (boutique_id, statut);
 create table lignes_commande (
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
   commande_id uuid not null references commandes(id) on delete cascade,
   produit_shopify text, variante_shopify text,
   titre text,
-  unites int not null,
+  unites int not null check (unites > 0),
   prix_unitaire bigint not null,
   offre text
-);
-create table historique_statuts (
-  id bigserial primary key,
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  commande_id uuid not null references commandes(id) on delete cascade,
-  ancien statut_commande,
-  nouveau statut_commande not null,
-  par text not null,                                       -- agent | humain | livreur | import | systeme
-  membre_id uuid references membres(id),
-  note text,
-  cree_le timestamptz not null default now()
 );
 create table notes_commande (
   id uuid primary key default gen_random_uuid(),
@@ -344,22 +328,12 @@ create table notes_commande (
   auteur_id uuid references membres(id),
   cree_le timestamptz not null default now()
 );
-create table produits_inconnus (
-  id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  boutique_id uuid not null references boutiques(id) on delete cascade,
-  produit_shopify text not null,
-  titre text,
-  vu_la_premiere_fois timestamptz not null default now(),
-  commandes int not null default 1,
-  unique (boutique_id, produit_shopify)
-);
 create table commandes_incompletes (
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references organisations(id) on delete cascade,
   boutique_id uuid not null references boutiques(id) on delete cascade,
   telephone text not null,
-  fiche_id uuid references fiches_boutique_marche(id),
+  produit_id uuid references produits(id)  -- était la fiche, à revoir au module,
   etape text,
   recuperee_commande_id uuid references commandes(id),
   cree_le timestamptz not null default now()
@@ -377,16 +351,16 @@ create table imports_shopify (
 );
 create table historique_commandes_jour (                   -- historique importé, déjà agrégé
   organisation_id uuid not null references organisations(id) on delete cascade,
-  fiche_id uuid not null references fiches_boutique_marche(id) on delete cascade,
+  produit_id uuid not null references produits(id) on delete cascade  -- était la fiche, à revoir au module,
   jour date not null,
   commandes int not null,
-  primary key (fiche_id, jour)
+  primary key (produit_id, jour)
 );
 create table liste_attente (
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references organisations(id) on delete cascade,
   client_id uuid not null references clients(id),
-  fiche_id uuid not null references fiches_boutique_marche(id),
+  produit_id uuid not null references produits(id)  -- était la fiche, à revoir au module,
   commande_origine_id uuid references commandes(id),
   previent_le timestamptz,
   issue text,                                              -- commandee | annulee | sans_reponse
@@ -610,7 +584,7 @@ create table mouvements (
   categorie text not null,                                 -- table categories retirée le 24 déc. : à revoir en M11
   libelle text,
   produit_id uuid references produits(id),
-  fiche_id uuid references fiches_boutique_marche(id),
+  produit_id uuid references produits(id)  -- était la fiche, à revoir au module,
   test_id uuid references tests(id),
   expedition_id uuid references expeditions(id),
   semaine date,                                            -- mercredi de début, pour la pub
@@ -625,13 +599,13 @@ create index on mouvements (organisation_id, date);
 create table depenses_pub_hebdo (
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references organisations(id) on delete cascade,
-  fiche_id uuid not null references fiches_boutique_marche(id),
+  produit_id uuid not null references produits(id)  -- était la fiche, à revoir au module,
   semaine date not null,                                   -- mercredi de début
   montant bigint not null check (montant >= 0),
   leads_facebook int,
   compte_id uuid not null references comptes_tresorerie(id),
   mouvement_id uuid references mouvements(id),
-  unique (fiche_id, semaine)
+  unique (produit_id, semaine)
 );
 create table reversements_agences (
   id uuid primary key default gen_random_uuid(),
@@ -759,27 +733,28 @@ create table progression_aide (
 -- =====================================================================
 -- Agrégats par fiche et par jour. Reçues/confirmées datées au jour de la commande,
 -- livrées/unités/CA datés au jour de la LIVRAISON. Commandes de test exclues.
+-- À revoir en M10 : depuis J05, commandes n'a plus d'organisation_id (passer par boutiques).
 create materialized view agregats_jour as
 with r as (
-  select organisation_id, fiche_id, (recue_le at time zone 'UTC')::date as jour,
+  select organisation_id, produit_id, (recue_le at time zone 'UTC')::date as jour,
          count(*) as recues,
          count(*) filter (where statut in ('confirmee','envoyee','en_livraison','livree','refusee')) as confirmees,
          count(*) filter (where statut = 'livree') as livrees_cohorte,
          count(*) filter (where statut = 'refusee') as refusees
-  from commandes where not en_test and fiche_id is not null group by 1,2,3
+  from commandes where not en_test and produit_id is not null group by 1,2,3
 ), l as (
-  select organisation_id, fiche_id, (livree_le at time zone 'UTC')::date as jour,
+  select organisation_id, produit_id, (livree_le at time zone 'UTC')::date as jour,
          count(*) as livrees, sum(unites) as unites, sum(montant) as ca_livre
-  from commandes where not en_test and statut = 'livree' and livree_le is not null and fiche_id is not null group by 1,2,3
+  from commandes where not en_test and statut = 'livree' and livree_le is not null and produit_id is not null group by 1,2,3
 )
 select coalesce(r.organisation_id, l.organisation_id) as organisation_id,
-       coalesce(r.fiche_id, l.fiche_id) as fiche_id,
+       coalesce(r.produit_id, l.produit_id) as produit_id,
        coalesce(r.jour, l.jour) as jour,
        coalesce(r.recues,0) as recues, coalesce(r.confirmees,0) as confirmees,
        coalesce(r.livrees_cohorte,0) as livrees_cohorte, coalesce(r.refusees,0) as refusees,
        coalesce(l.livrees,0) as livrees, coalesce(l.unites,0) as unites, coalesce(l.ca_livre,0) as ca_livre
-from r full join l on r.fiche_id = l.fiche_id and r.jour = l.jour;
-create unique index on agregats_jour (fiche_id, jour);
+from r full join l on r.produit_id = l.produit_id and r.jour = l.jour;
+create unique index on agregats_jour (produit_id, jour);
 -- NB : en production, le jour est calculé dans le fuseau de l'organisation (paramètre du rafraîchissement).
 
 create view v_soldes_comptes as

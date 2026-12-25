@@ -1,0 +1,44 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0; position: relative; background: #faf6ee; color: #1d1d1d;
+  font-family: "Segoe UI", "Inter", Arial, sans-serif;
+}
+h1 { position: absolute; left: 40px; top: 18px; margin: 0; font-size: 34px; font-weight: 800; letter-spacing: -0.3px; }
+h1 .marque { color: #1f3a68; }
+.sous-titre { position: absolute; left: 42px; top: 66px; font-size: 16px; color: #666; }
+#traits { position: absolute; left: 0; top: 0; overflow: visible; z-index: 1; }
+
+.boite {
+  position: absolute; z-index: 2; background: #fffdf7; border: 1.6px solid #1d1d1d;
+  min-width: 230px; white-space: nowrap;
+}
+.tete { background: #1f4e79; color: #fff; text-align: center; padding: 6px 14px 7px; border-bottom: 1.6px solid #1d1d1d; }
+.association .tete { background: #4f5b0f; }
+.validee .tete { background: #7d8ea3; }
+.supabase .tete { background: #3d7a66; }
+.stereo { font-size: 12px; font-style: italic; opacity: 0.92; }
+.nom { font-size: 18px; font-weight: 700; margin-top: 1px; }
+.corps { padding: 7px 12px 8px; font-size: 14px; line-height: 21px; }
+.pied { border-top: 1.6px solid #1d1d1d; min-height: 9px; padding: 0 12px; }
+.ctr { font-size: 12.5px; font-style: italic; color: #555; line-height: 18px; padding: 3px 0; }
+.type { color: #2a5ea8; }
+.cle { color: #6b6b6b; font-size: 12.5px; }
+.def { color: #8a6d1d; font-size: 12.5px; }
+.rq { color: #8a8a8a; font-size: 12.5px; }
+
+.legende {
+  position: absolute; z-index: 2; background: #fffdf7; border: 1.6px solid #1d1d1d; border-radius: 6px;
+  padding: 14px 18px; font-size: 14px; line-height: 25px; max-width: 760px;
+}
+.titre-l { font-weight: 700; font-size: 16px; margin: 4px 0 2px; }
+.legende .ligne { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.legende .petit { font-size: 13px; color: #444; }
+.carre { display: inline-block; width: 16px; height: 16px; border: 1.4px solid #1d1d1d; margin-left: 6px; }
+.carre.entite { background: #1f4e79; margin-left: 0; }
+.carre.association { background: #4f5b0f; }
+.carre.validee { background: #7d8ea3; }
+.enums { font-size: 13px; line-height: 20px; white-space: normal; margin-top: 6px; }
+.legende ul { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 20px; white-space: normal; }
+
+.card { font: 700 14px "Segoe UI", Arial, sans-serif; fill: #1d1d1d; }
+.etiq { font: italic 13px "Segoe UI", Arial, sans-serif; fill: #555; }

@@ -1,6 +1,6 @@
-"""Matrice des droits par rôle : seule source (J03 le 23 déc. 2026, J04 le 24 déc.).
+"""Matrice des droits par rôle : seule source (J03 le 23 déc. 2026, J04 le 24 déc., J05 le 25 déc.).
 
-L'API l'applique avec exige_droit(). Les migrations 0003 et 0004 en recopient le contenu dans
+L'API l'applique avec exige_droit(). Les migrations 0003, 0004 et 0006 en recopient le contenu dans
 technique.droits_roles pour la RLS ; un test vérifie que les deux sont identiques.
 Chaque module ajoute ses droits ici, puis dans une nouvelle migration.
 """
@@ -31,6 +31,12 @@ class Droit(StrEnum):
     # Comptes de trésorerie : ni la confirmatrice ni le livreur.
     TRESORERIE_VOIR = "tresorerie.voir"
     TRESORERIE_GERER = "tresorerie.gerer"
+    # Commandes et clients : le livreur aura son propre accès (M7).
+    COMMANDES_VOIR = "commandes.voir"
+    # Changer le statut, l'adresse ou l'agence d'une commande ; liste noire d'un client.
+    COMMANDES_GERER = "commandes.gerer"
+    PRODUITS_VOIR = "produits.voir"
+    PRODUITS_GERER = "produits.gerer"
 
 
 _TOUS_SAUF_LIVREUR = frozenset(Role) - {Role.LIVREUR}
@@ -46,6 +52,10 @@ MATRICE: dict[Droit, frozenset[Role]] = {
     Droit.CONFIGURATION_MODIFIER: _DIRECTION,
     Droit.TRESORERIE_VOIR: _DIRECTION,
     Droit.TRESORERIE_GERER: _DIRECTION,
+    Droit.COMMANDES_VOIR: _TOUS_SAUF_LIVREUR,
+    Droit.COMMANDES_GERER: _DIRECTION | {Role.LOGISTIQUE, Role.CONFIRMATRICE},
+    Droit.PRODUITS_VOIR: _TOUS_SAUF_LIVREUR,
+    Droit.PRODUITS_GERER: _DIRECTION | {Role.MEDIA_BUYER, Role.LOGISTIQUE},
 }
 
 

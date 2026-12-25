@@ -100,7 +100,7 @@ type Boutique = {
   initiales: string | null
   domaine_shopify: string
   marches: string[]
-  mode: string
+  etat: 'en_attente' | 'connectee' | 'a_reconnecter' | 'deconnectee'
   connectee_le: string | null
 }
 type Compte = {
@@ -585,8 +585,10 @@ function FormBoutique({
         .replace(/\/$/, ''),
       marches: choix,
     }
+    // L'adresse Shopify ne change plus une fois la boutique créée.
+    const modifs = { nom: corps.nom, initiales: corps.initiales, marches: corps.marches }
     const ok = b
-      ? await envoyer(`/config/boutiques/${b.id}`, { methode: 'PATCH', corps })
+      ? await envoyer(`/config/boutiques/${b.id}`, { methode: 'PATCH', corps: modifs })
       : await envoyer('/config/boutiques', { methode: 'POST', corps })
     if (ok) {
       onFait()
@@ -635,6 +637,7 @@ function FormBoutique({
         >
           <Input
             value={domaine}
+            disabled={b !== null}
             onChange={(e) => setDomaine(e.target.value)}
             placeholder="ma-boutique.myshopify.com"
           />
