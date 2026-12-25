@@ -1,5 +1,5 @@
 // Paramètres : Compte (J03), Organisation et Réglages (J04).
-// Le reste de l'écran du prototype (WhatsApp, webhooks, facturation) viendra avec ses modules.
+// Journal des webhooks Shopify (J05). WhatsApp et facturation viendront avec leurs modules.
 import { KeyRound, Mail, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button, Card, CardHead, Input, PageHeader, Seg, Select } from '../components/ui'
@@ -7,7 +7,7 @@ import { Chargement, MessageErreur, francs, useDonnees, useEnvoi, versEntier } f
 import { useSession } from '../lib/session'
 import { FUSEAUX, JOURS } from './auth/Bienvenue'
 
-type Onglet = 'compte' | 'organisation' | 'reglages'
+type Onglet = 'compte' | 'organisation' | 'reglages' | 'webhooks'
 
 export default function Parametres() {
   const [onglet, setOnglet] = useState<Onglet>('compte')
@@ -23,6 +23,7 @@ export default function Parametres() {
               ['compte', 'Mon compte'],
               ['organisation', 'Organisation'],
               ['reglages', 'Seuils et objectifs'],
+              ['webhooks', 'Journal Shopify'],
             ]}
           />
         }
@@ -30,6 +31,7 @@ export default function Parametres() {
       {onglet === 'compte' && <MonCompte />}
       {onglet === 'organisation' && <MonOrganisation />}
       {onglet === 'reglages' && <Reglages />}
+      {onglet === 'webhooks' && <JournalWebhooks />}
     </>
   )
 }
@@ -355,5 +357,76 @@ function Reglages() {
         <MessageErreur texte={erreurEnvoi} />
       </div>
     </div>
+  )
+}
+
+type WebhookRecu = {
+  id: number
+  sujet: string
+  doublons: number
+  recu_le: string
+  traite_le: string | null
+  boutique: string
+}
+
+const SUJETS: Record<string, string> = {
+  'orders/create': 'Nouvelle commande',
+  'orders/updated': 'Commande modifiée',
+  'orders/cancelled': 'Commande annulée',
+  'app/uninstalled': 'App désinstallée',
+  'customers/data_request': 'Demande de données client',
+  'customers/redact': 'Effacement d’un client',
+  'shop/redact': 'Effacement de la boutique',
+}
+
+function JournalWebhooks() {
+  const { donnees, erreur, recharger } = useDonnees<WebhookRecu[]>('/shopify/journal')
+  if (!donnees) return erreur ? <MessageErreur texte={erreur} /> : <Chargement />
+  return (
+    <Card className="flex flex-col gap-3 p-5">
+      <CardHead
+        title="Webhooks reçus de Shopify"
+        sub="Les 50 derniers. Un webhook reçu deux fois n’est traité qu’une fois : le renvoi est compté en doublon ignoré."
+        right={
+          <Button size="sm" onClick={recharger}>
+            Actualiser
+          </Button>
+        }
+      />
+      {donnees.length === 0 ? (
+        <p className="py-4 text-[13px] text-muted">
+          Rien reçu pour l’instant. Connecte une boutique dans Boutiques.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-[13px]">
+            <thead className="text-left text-[11.5px] text-muted">
+              <tr>
+                <th className="py-1.5 pr-3 font-medium">Reçu le</th>
+                <th className="py-1.5 pr-3 font-medium">Boutique</th>
+                <th className="py-1.5 pr-3 font-medium">Événement</th>
+                <th className="py-1.5 pr-3 font-medium">Traitement</th>
+                <th className="py-1.5 text-right font-medium">Doublons ignorés</th>
+              </tr>
+            </thead>
+            <tbody>
+              {donnees.map((w) => (
+                <tr key={w.id} className="border-t border-line">
+                  <td className="py-2 pr-3 text-muted">
+                    {new Date(w.recu_le).toLocaleString('fr-FR')}
+                  </td>
+                  <td className="py-2 pr-3">{w.boutique}</td>
+                  <td className="py-2 pr-3">{SUJETS[w.sujet] ?? w.sujet}</td>
+                  <td className={w.traite_le ? 'py-2 pr-3 text-pos' : 'py-2 pr-3 text-muted'}>
+                    {w.traite_le ? 'Traité' : 'En file'}
+                  </td>
+                  <td className="py-2 text-right">{w.doublons}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   )
 }

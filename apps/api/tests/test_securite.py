@@ -27,7 +27,8 @@ def test_garde_toute_route_exige_un_jeton_sauf_les_routes_publiques() -> None:
             continue
         protegee = utilisateur_courant in dependances(route.dependant)
         assert protegee != (route.path in ROUTES_PUBLIQUES), route.path
-    assert {"/sante"} == ROUTES_PUBLIQUES
+    # J05 : retour OAuth et webhooks de Shopify, protégés par leur signature HMAC.
+    assert {"/sante", "/shopify/retour", "/webhooks/shopify"} == ROUTES_PUBLIQUES
 
 
 def test_sante_reste_publique(api: TestClient) -> None:

@@ -18,8 +18,8 @@ import {
   Users,
   Wallet,
 } from 'lucide-react'
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Button,
   Card,
@@ -35,6 +35,8 @@ import {
 } from '../components/ui'
 import { Chargement, MessageErreur, francs, useDonnees, useEnvoi, versEntier } from '../lib/donnees'
 import { useSession } from '../lib/session'
+import { STATUTS, type Statut } from '../lib/statuts'
+import { supabase } from '../lib/supabase'
 
 // --- Types renvoyés par l'API ----------------------------------------------------
 
@@ -100,8 +102,9 @@ type Boutique = {
   initiales: string | null
   domaine_shopify: string
   marches: string[]
-  mode: string
+  etat: 'en_attente' | 'connectee' | 'a_reconnecter' | 'deconnectee'
   connectee_le: string | null
+  deconnectee_le: string | null
 }
 type Compte = {
   id: string
@@ -487,31 +490,124 @@ function FormMarche({
 }
 
 // --- Boutiques -------------------------------------------------------------------------
+// Connexion Shopify (J05) : le marchand tape l'adresse de sa boutique, accepte sur Shopify, et
+// revient ici avec ?shopify=<résultat>. Les commandes reçues arrivent en temps réel.
+
+type ProduitSansFiche = {
+  id: string
+  nom: string
+  produit_shopify: string | null
+  prix_vente: number | null
+  boutique: string
+  commandes: number
+  cree_le: string
+}
+type CommandeRecue = {
+  id: string
+  numero: string | null
+  statut: Statut
+  motif: string | null
+  montant: number
+  unites: number
+  ville: string | null
+  recue_le: string
+  boutique: string
+  produit: string
+  a_completer: boolean
+  client: string | null
+  telephone_valide: boolean
+  pays: string | null
+}
+
+const ETATS: Record<Boutique['etat'], { texte: string; cls: string }> = {
+  en_attente: { texte: 'Pas encore connectée à Shopify', cls: 'text-muted' },
+  connectee: { texte: 'Connectée', cls: 'text-pos' },
+  a_reconnecter: { texte: 'À reconnecter : Shopify a refusé le jeton', cls: 'text-warn' },
+  deconnectee: { texte: 'Déconnectée : l’app a été désinstallée', cls: 'text-neg' },
+}
+
+const RETOURS: Record<string, { ok: boolean; texte: string }> = {
+  connectee: {
+    ok: true,
+    texte: 'Boutique connectée. Les prochaines commandes arrivent ici toutes seules.',
+  },
+  autorisations: {
+    ok: false,
+    texte:
+      'Connexion refusée : Konfirm a besoin de lire tes commandes et tes produits. Relance la connexion et accepte toutes les autorisations demandées sur Shopify.',
+  },
+  deja_reliee: {
+    ok: false,
+    texte: 'Cette boutique Shopify est déjà reliée à une autre organisation Konfirm.',
+  },
+  webhooks: {
+    ok: false,
+    texte:
+      'Boutique connectée, mais Shopify n’a pas accepté les webhooks. Clique sur « Reconnecter » pour réessayer.',
+  },
+  erreur: { ok: false, texte: 'Shopify n’a pas répondu. Réessaie dans un instant.' },
+}
+
+const heure = (d: string) =>
+  new Date(d).toLocaleString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
 
 export function Boutiques() {
   const { peut } = useSession()
   const boutiques = useDonnees<Boutique[]>('/config/boutiques')
   const marches = useDonnees<Marche[]>('/config/marches')
-  const [edit, setEdit] = useState<Boutique | 'nouvelle' | null>(null)
+  const [edit, setEdit] = useState<Boutique | null>(null)
+  const [connexion, setConnexion] = useState<string | null>(null)
+  const [params, setParams] = useSearchParams()
+  const retour = RETOURS[params.get('shopify') ?? '']
+  const gerer = peut('configuration.modifier')
   return (
     <>
       <PageHeader
         title="Boutiques"
-        sub="Tes boutiques Shopify et les pays qu’elles servent. La connexion à Shopify, qui fera remonter les commandes, arrive à l’étape des commandes."
+        sub="Tes boutiques Shopify et les pays qu’elles servent. Une fois connectée, chaque commande passée sur la boutique arrive ici en quelques secondes."
         right={
-          peut('configuration.modifier') && (
-            <Button variant="primary" onClick={() => setEdit('nouvelle')}>
+          gerer && (
+            <Button variant="primary" onClick={() => setConnexion('')}>
               <Plus size={15} />
-              Ajouter une boutique
+              Connecter Shopify
             </Button>
           )
         }
       />
+      {retour && (
+        <p
+          role={retour.ok ? 'status' : 'alert'}
+          className={cx(
+            'flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-[13px]',
+            retour.ok ? 'bg-pos/10 text-pos' : 'bg-neg/10 text-neg',
+          )}
+        >
+          {retour.texte}
+          <button
+            type="button"
+            className="text-[12px] font-semibold underline"
+            onClick={() => setParams({})}
+          >
+            Fermer
+          </button>
+        </p>
+      )}
       <MessageErreur texte={boutiques.erreur} />
       {!boutiques.donnees && <Chargement />}
       {boutiques.donnees?.length === 0 && (
         <Card>
-          <Empty text="Aucune boutique pour l’instant." />
+          <Empty
+            text={
+              gerer
+                ? 'Aucune boutique pour l’instant. Clique sur « Connecter Shopify ».'
+                : 'Aucune boutique pour l’instant. Seuls le propriétaire et l’administrateur peuvent en connecter une.'
+            }
+          />
         </Card>
       )}
       <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(300px,1fr))]">
@@ -525,7 +621,7 @@ export function Boutiques() {
                 <b className="truncate">{b.nom}</b>
                 <span className="truncate text-xs text-muted">{b.domaine_shopify}</span>
               </div>
-              {peut('configuration.modifier') && (
+              {gerer && (
                 <Button size="sm" aria-label={`Modifier ${b.nom}`} onClick={() => setEdit(b)}>
                   <Pencil size={13} />
                 </Button>
@@ -535,26 +631,221 @@ export function Boutiques() {
               {b.marches.length ? (
                 b.marches.map((m) => <Code key={m} c={m} />)
               ) : (
-                <span className="text-[12px] text-muted">Aucun pays choisi</span>
+                <span className="text-[12px] text-muted">
+                  Aucun pays choisi : clique sur le crayon pour les ajouter
+                </span>
               )}
             </div>
-            <span className={cx('text-[12.5px]', b.connectee_le ? 'text-pos' : 'text-muted')}>
-              {b.connectee_le
-                ? `Connectée le ${new Date(b.connectee_le).toLocaleDateString('fr-FR')}`
-                : 'Pas encore connectée à Shopify'}
-            </span>
+            <div className="flex items-center justify-between gap-2">
+              <span className={cx('text-[12.5px]', ETATS[b.etat].cls)}>
+                {ETATS[b.etat].texte}
+                {b.etat === 'connectee' && b.connectee_le
+                  ? ` le ${new Date(b.connectee_le).toLocaleDateString('fr-FR')}`
+                  : ''}
+              </span>
+              {gerer && b.etat !== 'connectee' && (
+                <Button size="sm" onClick={() => setConnexion(b.domaine_shopify)}>
+                  {b.etat === 'en_attente' ? 'Connecter' : 'Reconnecter'}
+                </Button>
+              )}
+            </div>
           </Card>
         ))}
       </div>
+      <CommandesRecues />
+      <ProduitsSansFiche />
       {edit && (
         <FormBoutique
-          b={edit === 'nouvelle' ? null : edit}
+          b={edit}
           codes={(marches.donnees ?? []).filter((m) => m.actif).map((m) => [m.code, m.nom])}
           onClose={() => setEdit(null)}
           onFait={boutiques.recharger}
         />
       )}
+      {connexion !== null && (
+        <ConnecterShopify domaineInitial={connexion} onClose={() => setConnexion(null)} />
+      )}
     </>
+  )
+}
+
+function ConnecterShopify({
+  domaineInitial,
+  onClose,
+}: {
+  domaineInitial: string
+  onClose: () => void
+}) {
+  const { envoyer, enCours, erreur } = useEnvoi()
+  const [domaine, setDomaine] = useState(domaineInitial)
+  const go = async () => {
+    const r = await envoyer<{ adresse: string }>('/shopify/connexion', {
+      methode: 'POST',
+      corps: { domaine: domaine.trim() },
+    })
+    // Direction Shopify : le marchand y accepte les autorisations, puis revient ici.
+    if (r) window.location.assign(r.adresse)
+  }
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Connecter Shopify"
+      footer={
+        <>
+          <Button onClick={onClose}>Annuler</Button>
+          <Button variant="primary" disabled={enCours || !domaine.trim()} onClick={() => void go()}>
+            Continuer sur Shopify
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <Champ
+          libelle="Adresse de ta boutique"
+          aide="L’adresse en .myshopify.com, visible dans Shopify > Paramètres > Domaines."
+        >
+          <Input
+            autoFocus
+            value={domaine}
+            onChange={(e) => setDomaine(e.target.value)}
+            placeholder="ma-boutique.myshopify.com"
+          />
+        </Champ>
+        <p className="text-[12.5px] text-muted">
+          Shopify va te demander d’autoriser Konfirm à lire tes commandes et tes produits. Accepte,
+          et tu reviens ici avec ta boutique connectée. Les webhooks se créent tout seuls.
+        </p>
+        <MessageErreur texte={erreur} />
+      </div>
+    </Modal>
+  )
+}
+
+// Dernières commandes reçues, poussées par Supabase Realtime (la RLS filtre ce que l'on voit).
+function CommandesRecues() {
+  const { peut } = useSession()
+  const autorise = peut('commandes.voir')
+  const commandes = useDonnees<CommandeRecue[]>(autorise ? '/commandes/recentes' : null)
+  const { recharger } = commandes
+  useEffect(() => {
+    if (!supabase || !autorise) return
+    const client = supabase
+    const canal = client
+      .channel('commandes-recues')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'commandes' }, () =>
+        recharger(),
+      )
+      .subscribe()
+    return () => {
+      void client.removeChannel(canal)
+    }
+  }, [autorise, recharger])
+  if (!autorise) return null
+  return (
+    <Card className="flex flex-col gap-3 p-5">
+      <CardHead
+        title="Dernières commandes reçues"
+        sub="Elles arrivent toutes seules, sans recharger la page."
+      />
+      <MessageErreur texte={commandes.erreur} />
+      {commandes.donnees?.length === 0 && (
+        <Empty text="Aucune commande reçue pour l’instant. Passe une commande sur ta boutique pour essayer." />
+      )}
+      {!!commandes.donnees?.length && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-[13px]">
+            <thead className="text-left text-[11.5px] text-muted">
+              <tr>
+                <th className="py-1.5 pr-3 font-medium">Reçue</th>
+                <th className="py-1.5 pr-3 font-medium">Commande</th>
+                <th className="py-1.5 pr-3 font-medium">Client</th>
+                <th className="py-1.5 pr-3 font-medium">Produit</th>
+                <th className="py-1.5 pr-3 font-medium">Pays</th>
+                <th className="py-1.5 pr-3 text-right font-medium">Montant</th>
+                <th className="py-1.5 font-medium">Statut</th>
+              </tr>
+            </thead>
+            <tbody>
+              {commandes.donnees.map((c) => (
+                <tr key={c.id} className="border-t border-line">
+                  <td className="py-2 pr-3 text-muted">{heure(c.recue_le)}</td>
+                  <td className="py-2 pr-3">
+                    <b>{c.numero ?? '—'}</b>
+                    <span className="block text-[11.5px] text-muted">{c.boutique}</span>
+                  </td>
+                  <td className="py-2 pr-3">
+                    {c.client ?? '—'}
+                    <span className="block text-[11.5px] text-muted">{c.ville ?? ''}</span>
+                  </td>
+                  <td className="py-2 pr-3">
+                    {c.produit}
+                    {c.a_completer && (
+                      <span className="block text-[11.5px] text-warn">Produit sans fiche</span>
+                    )}
+                  </td>
+                  <td className="py-2 pr-3">
+                    {c.pays ? <Code c={c.pays} /> : <span className="text-muted">Inconnu</span>}
+                  </td>
+                  <td className="py-2 pr-3 text-right font-semibold">{francs(c.montant)}</td>
+                  <td className="py-2">
+                    <span
+                      className={cx(
+                        'rounded-md px-1.5 py-0.5 text-[11.5px] font-semibold',
+                        STATUTS[c.statut].cls,
+                      )}
+                    >
+                      {STATUTS[c.statut].label}
+                    </span>
+                    {c.motif === 'numero_invalide' && (
+                      <span className="block text-[11.5px] text-neg">Numéro invalide</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  )
+}
+
+// File « Produits reçus sans fiche » : produits créés tout seuls depuis une commande Shopify.
+// Leur fiche (niche, prix d'achat) se complète avec l'écran Produits (M8).
+function ProduitsSansFiche() {
+  const { peut } = useSession()
+  const autorise = peut('produits.voir')
+  const produits = useDonnees<ProduitSansFiche[]>(autorise ? '/produits/a-completer' : null)
+  if (!autorise || !produits.donnees?.length) return null
+  return (
+    <Card className="flex flex-col gap-3 p-5">
+      <CardHead
+        title={`Produits reçus sans fiche · ${produits.donnees.length}`}
+        sub="Konfirm les a créés depuis tes commandes Shopify. Il manque leur niche et leur prix d’achat pour calculer ta marge."
+      />
+      <div className="flex flex-col">
+        {produits.donnees.map((p) => (
+          <div
+            key={p.id}
+            className="flex items-center justify-between gap-3 border-t border-line py-2 text-[13px] first:border-t-0"
+          >
+            <div className="flex min-w-0 flex-col">
+              <b className="truncate">{p.nom}</b>
+              <span className="text-[11.5px] text-muted">
+                {p.boutique} · n° Shopify {p.produit_shopify ?? '—'}
+              </span>
+            </div>
+            <span className="shrink-0 text-right text-[12px] text-muted">
+              {francs(p.prix_vente)}
+              <span className="block">
+                {p.commandes} commande{p.commandes > 1 ? 's' : ''}
+              </span>
+            </span>
+          </div>
+        ))}
+      </div>
+    </Card>
   )
 }
 
@@ -564,31 +855,23 @@ function FormBoutique({
   onClose,
   onFait,
 }: {
-  b: Boutique | null
+  b: Boutique
   codes: string[][]
   onClose: () => void
   onFait: () => void
 }) {
   const { envoyer, enCours, erreur } = useEnvoi()
-  const [nom, setNom] = useState(b?.nom ?? '')
-  const [initiales, setInitiales] = useState(b?.initiales ?? '')
-  const [domaine, setDomaine] = useState(b?.domaine_shopify ?? '')
-  const [choix, setChoix] = useState<string[]>(b?.marches ?? [])
+  const [nom, setNom] = useState(b.nom)
+  const [initiales, setInitiales] = useState(b.initiales ?? '')
+  const [choix, setChoix] = useState<string[]>(b.marches)
   const go = async () => {
+    // L'adresse Shopify ne change pas : elle vient de la connexion à Shopify.
     const corps = {
       nom: nom.trim(),
       initiales: initiales.trim().toUpperCase() || null,
-      domaine_shopify: domaine
-        .trim()
-        .toLowerCase()
-        .replace(/^https?:\/\//, '')
-        .replace(/\/$/, ''),
       marches: choix,
     }
-    const ok = b
-      ? await envoyer(`/config/boutiques/${b.id}`, { methode: 'PATCH', corps })
-      : await envoyer('/config/boutiques', { methode: 'POST', corps })
-    if (ok) {
+    if (await envoyer(`/config/boutiques/${b.id}`, { methode: 'PATCH', corps })) {
       onFait()
       onClose()
     }
@@ -597,15 +880,11 @@ function FormBoutique({
     <Modal
       open
       onClose={onClose}
-      title={b ? `Modifier ${b.nom}` : 'Ajouter une boutique'}
+      title={`Modifier ${b.nom}`}
       footer={
         <>
           <Button onClick={onClose}>Annuler</Button>
-          <Button
-            variant="primary"
-            disabled={enCours || !nom.trim() || !domaine.trim()}
-            onClick={() => void go()}
-          >
+          <Button variant="primary" disabled={enCours || !nom.trim()} onClick={() => void go()}>
             Enregistrer
           </Button>
         </>
@@ -629,15 +908,8 @@ function FormBoutique({
             />
           </Champ>
         </div>
-        <Champ
-          libelle="Domaine Shopify"
-          aide="L’adresse en .myshopify.com, visible dans Shopify > Paramètres > Domaines."
-        >
-          <Input
-            value={domaine}
-            onChange={(e) => setDomaine(e.target.value)}
-            placeholder="ma-boutique.myshopify.com"
-          />
+        <Champ libelle="Domaine Shopify">
+          <Input value={b.domaine_shopify} disabled />
         </Champ>
         <div className="flex flex-col gap-1.5 text-[13px]">
           Pays servis
@@ -1433,7 +1705,7 @@ export function Integrations() {
       i: ShoppingBag,
       t: 'Shopify',
       s: 'bientot',
-      d: 'Bouton « Connecter ma boutique » : les commandes remontent toutes seules, et le stock se met à jour sur la boutique. Arrive à l’étape des commandes.',
+      d: 'Bouton « Connecter Shopify » : les commandes remontent toutes seules. La mise à jour du stock sur la boutique arrive avec le module Stock.',
       to: '/boutiques',
       cta: 'Boutiques',
     },

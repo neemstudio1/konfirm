@@ -22,6 +22,10 @@ class Config(BaseSettings):
     supabase_url: str | None = None
     # Adresse de l'interface, pour les liens dans les e-mails (invitations).
     url_web: str = "http://localhost:8080"
+    # App Shopify (Partners) et clé de chiffrement des jetons des boutiques : api et worker seuls.
+    shopify_client_id: str | None = None
+    shopify_client_secret: SecretStr | None = None
+    cle_chiffrement_jetons: SecretStr | None = None
 
     @field_validator("url_publique_api", "url_web", "supabase_url")
     @classmethod

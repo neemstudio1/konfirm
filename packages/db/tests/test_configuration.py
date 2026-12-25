@@ -1,4 +1,4 @@
-"""Migrations 0004 et 0005 : configuration du business. Vérifié en rôle « authenticated »,
+"""Migrations 0004, 0005 et 0006 : configuration du business. Vérifié en rôle « authenticated »,
 comme le navigateur et l'API le feront."""
 
 import uuid
@@ -50,10 +50,13 @@ def organisation_remplie(bd: Any, email: str) -> tuple[uuid.UUID, Any, Any]:
             " values (%s, 'mobile_money', 'Wave CI')",
             (ci,),
         )
+        boutique = bd.execute(
+            "insert into boutiques (organisation_id, nom, domaine_shopify)"
+            " values (%s, 'Boutique', %s) returning id",
+            (org, f"{email.split('@')[0]}.myshopify.com"),
+        ).fetchone()["id"]
         bd.execute(
-            "insert into boutiques (organisation_id, nom, domaine_shopify, marches)"
-            " values (%s, 'Boutique', %s, '{CI}')",
-            (org, f"{email}.myshopify.com"),
+            "insert into boutique_marches (boutique_id, marche_id) values (%s, %s)", (boutique, ci)
         )
         bd.execute(
             "insert into transitaires (organisation_id, nom, pays_depart)"
@@ -168,10 +171,17 @@ def test_le_livreur_ne_voit_rien_et_la_confirmatrice_ne_voit_pas_la_tresorerie(b
 
 def test_les_secrets_d_une_boutique_ne_sont_jamais_lisibles(bd: Any) -> None:
     p, _, _ = organisation_remplie(bd, "p@exemple.com")
-    bd.execute("update boutiques set secret_webhook_chiffre = 'chiffre', jeton_app_chiffre = 'x'")
+    bd.execute(
+        "update boutiques set jeton_acces_chiffre = 'chiffre', jeton_rafraichissement_chiffre = 'x'"
+    )
     with en_tant_que(bd, p, "p@exemple.com"):
-        assert bd.execute("select nom, domaine_shopify from boutiques").fetchall()
-        for colonne in ("secret_webhook_chiffre", "jeton_app_chiffre"):
+        assert bd.execute("select nom, domaine_shopify, etat from boutiques").fetchall()
+        for colonne in (
+            "jeton_acces_chiffre",
+            "jeton_rafraichissement_chiffre",
+            "jeton_expire_le",
+            "rafraichissement_expire_le",
+        ):
             with pytest.raises(errors.InsufficientPrivilege), bd.transaction():
                 bd.execute(f"select {colonne} from boutiques")  # noqa: S608
             refuse(bd, f"update boutiques set {colonne} = 'autre'")  # noqa: S608

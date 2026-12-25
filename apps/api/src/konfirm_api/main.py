@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from konfirm_api import routes_publiques
 from konfirm_api.config import lire_config
-from konfirm_api.routes import comptes, configuration
+from konfirm_api.file import creer_file
+from konfirm_api.routes import commandes, comptes, configuration, shopify
 from konfirm_api.securite import creer_pool, utilisateur_courant
 from konfirm_api.surveillance import demarrer_sentry
 from konfirm_api.version import VERSION
@@ -22,8 +23,12 @@ def cycle_de_vie(url_bd: str | None) -> Callable[[FastAPI], AbstractAsyncContext
         pool = creer_pool(url_bd)
         await pool.open(wait=False)
         app.state.pool = pool
+        # File de tâches : l'API y dépose les webhooks reçus, le worker les traite.
+        file = creer_file(url_bd, max_connexions=2)
+        app.state.file = file
         try:
-            yield
+            async with file.open_async():
+                yield
         finally:
             await pool.close()
 
@@ -51,6 +56,8 @@ def creer_app(url_bd: str | None) -> FastAPI:
     protege = APIRouter(dependencies=[Depends(utilisateur_courant)])
     protege.include_router(comptes.routeur)
     protege.include_router(configuration.routeur, prefix="/config")
+    protege.include_router(shopify.routeur)
+    protege.include_router(commandes.routeur)
 
     app.include_router(routes_publiques.routeur)
     app.include_router(protege)

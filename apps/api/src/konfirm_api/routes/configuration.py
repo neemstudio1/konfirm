@@ -367,27 +367,32 @@ async def modifier_transitaire(
 
 
 # --- Boutiques ------------------------------------------------------------------------------
+# Une boutique = une boutique Shopify. Sa connexion (état, jetons, autorisations) est écrite par
+# les routes /shopify, jamais ici ; ses marchés sont dans boutique_marches.
 
 
 @routeur.get("/boutiques")
 async def boutiques(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
-    """Jamais les secrets : la base ne les laisse pas lire à ce rôle."""
+    """Jamais les jetons : la base ne les laisse pas lire à ce rôle."""
     return await lignes(
         cx,
-        "select id, nom, initiales, domaine_shopify, marches, mode, connectee_le, cree_le"
-        " from boutiques where organisation_id = %s order by cree_le",
+        "select b.id, b.nom, b.initiales, b.domaine_shopify, b.etat, b.autorisations,"
+        " b.connectee_le, b.deconnectee_le, b.cree_le,"
+        " array(select m.code from boutique_marches bm join marches m on m.id = bm.marche_id"
+        "  where bm.boutique_id = b.id order by m.code) as marches"
+        " from boutiques b where b.organisation_id = %s order by b.cree_le",
         (membre.organisation_id,),
     )
 
 
 Domaine = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*\.myshopify\.com$", max_length=120)]
+CodePays = Annotated[str, Field(pattern="^[A-Z]{2}$")]
 
 
 class ChampsBoutique(BaseModel):
     nom: str | None = Field(default=None, min_length=1, max_length=120)
     initiales: str | None = Field(default=None, max_length=4)
-    domaine_shopify: Domaine | None = None
-    marches: list[Annotated[str, Field(pattern="^[A-Z]{2}$")]] | None = None
+    marches: list[CodePays] | None = Field(default=None, max_length=15)
 
 
 class NouvelleBoutique(ChampsBoutique):
@@ -395,12 +400,37 @@ class NouvelleBoutique(ChampsBoutique):
     domaine_shopify: Domaine
 
 
+async def poser_marches(cx: Connexion, membre: Membre, boutique_id: UUID, codes: list[str]) -> None:
+    """Remplace les marchés de la boutique ; chaque code doit être un marché de l'organisation."""
+    ids = await lignes(
+        cx,
+        "select id from marches where organisation_id = %s and code = any(%s)",
+        (membre.organisation_id, codes),
+    )
+    if len(ids) != len(set(codes)):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Ajoute d'abord ce pays dans tes marchés"
+        )
+    await cx.execute("delete from boutique_marches where boutique_id = %s", (boutique_id,))
+    for ligne in ids:
+        await cx.execute(
+            "insert into boutique_marches (boutique_id, marche_id) values (%s, %s)",
+            (boutique_id, ligne["id"]),
+        )
+
+
 @routeur.post("/boutiques", status_code=status.HTTP_201_CREATED)
 async def creer_boutique(corps: NouvelleBoutique, membre: Modifier, cx: Bd) -> dict[str, Any]:
-    champs = {"organisation_id": membre.organisation_id, **corps.model_dump(exclude_none=True)}
-    async with traduire_erreurs_bd(doublon="Cette boutique est déjà enregistrée"):
+    champs = {
+        "organisation_id": membre.organisation_id,
+        **corps.model_dump(exclude_none=True, exclude={"marches"}),
+    }
+    async with traduire_erreurs_bd(doublon="Cette boutique Shopify est déjà reliée à Konfirm"):
         ligne = await inserer(cx, "boutiques", champs)
-    await journaliser(cx, membre, "creer", "boutique", ligne["id"], None, champs)
+        await poser_marches(cx, membre, ligne["id"], corps.marches or [])
+    await journaliser(
+        cx, membre, "creer", "boutique", ligne["id"], None, {**champs, "marches": corps.marches}
+    )
     return ligne
 
 
@@ -408,21 +438,23 @@ async def creer_boutique(corps: NouvelleBoutique, membre: Modifier, cx: Bd) -> d
 async def modifier_boutique(
     boutique_id: UUID, corps: ChampsBoutique, membre: Modifier, cx: Bd
 ) -> dict[str, bool]:
-    champs = corps.model_dump(exclude_unset=True, exclude_none=True)
-    if not champs:
-        return {"ok": True}
-    # Pas de « select * » sur boutiques : les colonnes secrètes ne sont pas lisibles.
-    requete = sql.SQL("update boutiques set {} where id = %s and organisation_id = %s returning id")
-    async with traduire_erreurs_bd(doublon="Cette boutique est déjà enregistrée"):
-        ligne = await (
+    await une(
+        cx,
+        "select 1 from boutiques where id = %s and organisation_id = %s",
+        (boutique_id, membre.organisation_id),
+    )
+    champs = corps.model_dump(exclude_unset=True, exclude_none=True, exclude={"marches"})
+    async with traduire_erreurs_bd():
+        if champs:
             await cx.execute(
-                requete.format(affectations(champs)),
-                (*champs.values(), boutique_id, membre.organisation_id),
+                sql.SQL("update boutiques set {} where id = %s").format(affectations(champs)),
+                (*champs.values(), boutique_id),
             )
-        ).fetchone()
-    if ligne is None:
-        raise INTROUVABLE
-    await journaliser(cx, membre, "modifier", "boutique", boutique_id, None, champs)
+        if corps.marches is not None:
+            await poser_marches(cx, membre, boutique_id, corps.marches)
+    await journaliser(
+        cx, membre, "modifier", "boutique", boutique_id, None, corps.model_dump(exclude_unset=True)
+    )
     return {"ok": True}
 
 

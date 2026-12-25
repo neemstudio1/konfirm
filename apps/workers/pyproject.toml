@@ -2,13 +2,21 @@
 name = "konfirm-workers"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["konfirm-api", "procrastinate>=3.12,<3.13", "psycopg-pool>=3.2"]
+dependencies = [
+    "konfirm-api",
+    "konfirm-chiffres",
+    "konfirm-integrations",
+    "procrastinate>=3.12,<3.13",
+    "psycopg-pool>=3.2",
+]
 
 [dependency-groups]
 dev = ["watchfiles>=1.3"]
 
 [tool.uv.sources]
 konfirm-api = { workspace = true }
+konfirm-chiffres = { workspace = true }
+konfirm-integrations = { workspace = true }
 
 [build-system]
 requires = ["uv_build>=0.11.7,<0.12"]

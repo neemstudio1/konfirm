@@ -162,7 +162,15 @@ def test_configuration_par_l_api(personne: Any) -> None:
         ).status_code
         == 201
     )
-    assert "secret_webhook_chiffre" not in p.get("/config/boutiques").json()[0]
+    boutique = p.get("/config/boutiques").json()[0]
+    assert (boutique["marches"], boutique["etat"]) == (["CI"], "en_attente")
+    assert "jeton_acces_chiffre" not in boutique
+    # un pays absent des marchés de l'organisation est refusé
+    assert p.patch(f"/config/boutiques/{boutique['id']}", {"marches": ["MA"]}).status_code == 422
+    assert (
+        p.patch(f"/config/boutiques/{boutique['id']}", {"marches": ["CI", "SN"]}).status_code == 200
+    )
+    assert p.get("/config/boutiques").json()[0]["marches"] == ["CI", "SN"]
     assert (
         p.post(
             "/config/comptes", {"marche_id": ci, "type": "mobile_money", "nom": "Wave CI"}
