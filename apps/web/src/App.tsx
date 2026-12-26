@@ -17,6 +17,7 @@ import {
   Marches,
   Transitaires,
 } from './pages/Configuration'
+import Clients from './pages/Clients'
 import Equipe from './pages/Equipe'
 import Introuvable from './pages/Introuvable'
 import PagePrevue from './pages/PagePrevue'
@@ -32,6 +33,7 @@ const ECRANS: Record<string, () => React.ReactElement> = {
   '/transitaires': Transitaires,
   '/comptes': Comptes,
   '/integrations': Integrations,
+  '/clients': Clients,
 }
 
 // Toute page de l'application exige une session et une organisation.

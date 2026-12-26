@@ -26,6 +26,9 @@ class Config(BaseSettings):
     shopify_client_id: str | None = None
     shopify_client_secret: SecretStr | None = None
     cle_chiffrement_jetons: SecretStr | None = None
+    # À passer à true seulement quand Shopify a accordé read_all_orders à l'app (Dev Dashboard,
+    # Access requests) et que la version de l'app le déclare : sinon la connexion échoue.
+    shopify_toutes_commandes: bool = False
 
     @field_validator("url_publique_api", "url_web", "supabase_url")
     @classmethod
@@ -36,6 +39,11 @@ class Config(BaseSettings):
         if not valeur.startswith(("http://", "https://")):
             raise ValueError("une adresse doit commencer par http:// ou https://")
         return valeur
+
+    def autorisations_shopify(self) -> tuple[str, ...]:
+        """Autorisations demandées à la connexion d'une boutique."""
+        base = ("read_orders", "read_products")
+        return (*base, "read_all_orders") if self.shopify_toutes_commandes else base
 
     def adresse_publique(self, chemin: str) -> str:
         """Adresse complète à donner aux services extérieurs (webhooks, retour OAuth)."""

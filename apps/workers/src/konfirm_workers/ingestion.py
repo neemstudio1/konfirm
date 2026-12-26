@@ -6,7 +6,9 @@ Tout se fait dans une seule transaction, sur une connexion du serveur :
 - client créé ou rattaché (unique par boutique et téléphone) ;
 - produit reconnu par son n° Shopify dans la boutique ; inconnu, il est créé « à compléter »
   (file « Produits reçus sans fiche ») ;
-- commande et lignes créées, ou mises à jour (modifiée, annulée) sans jamais revenir en arrière.
+- commande et lignes créées, ou mises à jour (modifiée, annulée) sans jamais revenir en arrière ;
+- numéro en liste noire de l'organisation (J06) : la nouvelle commande est marquée suspecte
+  (« à traiter », motif « liste_noire ») et ne recevra aucun message automatique.
 
 Pays (option B, validée le 25 déc.) : il n'est pas stocké sur la commande. Il vient du marché
 unique de la boutique, ou plus tard de l'agence choisie. Les pays de la boutique servent ici à
@@ -30,6 +32,7 @@ Connexion = psycopg.AsyncConnection[DictRow]
 
 MOTIF_NUMERO_INVALIDE = "numero_invalide"
 MOTIF_ANNULEE_SHOPIFY = "annulee_sur_shopify"
+MOTIF_LISTE_NOIRE = "liste_noire"
 # Une commande déjà livrée ou refusée ne revient pas à « annulée » depuis Shopify.
 FINIES = {"livree", "refusee", "annulee"}
 
@@ -199,8 +202,21 @@ async def _appliquer(cx: Connexion, boutique_id: UUID, lue: CommandeLue) -> str:
     }
 
     if existante is None:
+        en_liste_noire = telephone is not None and (
+            await (
+                await cx.execute(
+                    "select 1 from liste_noire l join boutiques b"
+                    " on b.organisation_id = l.organisation_id"
+                    " where b.id = %s and l.telephone = %s",
+                    (boutique_id, telephone),
+                )
+            ).fetchone()
+            is not None
+        )
         if lue.annulee:
             statut, motif = "annulee", MOTIF_ANNULEE_SHOPIFY
+        elif en_liste_noire:
+            statut, motif = "a_traiter", MOTIF_LISTE_NOIRE
         elif telephone is None:
             statut, motif = "a_traiter", MOTIF_NUMERO_INVALIDE
         else:

@@ -75,6 +75,9 @@ class Personne:
     def put(self, url: str, json: Any) -> Any:
         return self.client.put(url, headers=self._entetes(), json=json)
 
+    def delete(self, url: str) -> Any:
+        return self.client.delete(url, headers=self._entetes())
+
     def creer_organisation(self, nom: str = "Ma boutique") -> str:
         reponse = self.post("/organisations", {"nom": nom})
         assert reponse.status_code == 201, reponse.text

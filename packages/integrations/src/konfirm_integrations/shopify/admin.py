@@ -9,6 +9,26 @@ from konfirm_integrations.shopify.oauth import EchecShopify
 
 VERSION_API = "2026-10"
 
+
+class Ralenti(EchecShopify):
+    """Limite de débit de Shopify atteinte : attendre `attente` secondes, puis reprendre."""
+
+    def __init__(self, attente: float) -> None:
+        super().__init__(f"limite de débit Shopify, attendre {attente:.1f} s")
+        self.attente = attente
+
+
+def _attente_graphql(corps: dict[str, Any]) -> float:
+    """Temps à attendre d'après le coût annoncé par Shopify (seau qui se remplit)."""
+    cout = (corps.get("extensions") or {}).get("cost") or {}
+    etat = cout.get("throttleStatus") or {}
+    try:
+        manque = float(cout.get("requestedQueryCost", 0)) - float(etat["currentlyAvailable"])
+        return max(1.0, manque / float(etat["restoreRate"]))
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return 2.0
+
+
 # Sujets demandés juste après la connexion. Les 3 webhooks de confidentialité
 # (customers/data_request, customers/redact, shop/redact) se déclarent dans l'app Shopify.
 SUJETS = ("ORDERS_CREATE", "ORDERS_UPDATED", "ORDERS_CANCELLED", "APP_UNINSTALLED")
@@ -30,13 +50,25 @@ async def graphql(
         )
     except httpx.HTTPError as e:
         raise EchecShopify(f"Shopify injoignable ({type(e).__name__})") from None
+    if reponse.status_code == 429:
+        try:
+            attente = float(reponse.headers.get("retry-after", "2"))
+        except ValueError:
+            attente = 2.0
+        raise Ralenti(max(1.0, attente))
     if reponse.status_code != 200:
         raise EchecShopify(f"Shopify a répondu {reponse.status_code}")
     try:
         corps = reponse.json()
     except ValueError:
         raise EchecShopify("réponse illisible") from None
-    if not isinstance(corps, dict) or corps.get("errors"):
+    if not isinstance(corps, dict):
+        raise EchecShopify("réponse illisible")
+    erreurs = corps.get("errors")
+    if erreurs:
+        codes = {(e.get("extensions") or {}).get("code") for e in erreurs if isinstance(e, dict)}
+        if "THROTTLED" in codes:
+            raise Ralenti(_attente_graphql(corps))
         raise EchecShopify("requête GraphQL refusée")
     donnees = corps.get("data")
     if not isinstance(donnees, dict):

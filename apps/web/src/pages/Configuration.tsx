@@ -548,6 +548,20 @@ const RETOURS: Record<string, { ok: boolean; texte: string }> = {
   erreur: { ok: false, texte: 'Shopify n’a pas répondu. Réessaie dans un instant.' },
 }
 
+type ImportHistorique = {
+  boutique_id: string
+  limite_60_jours: boolean
+  id: string | null
+  du: string | null
+  au: string | null
+  etat: 'en_attente' | 'en_cours' | 'fini' | 'erreur' | null
+  lignes: number
+  total: number | null
+  erreur: string | null
+}
+
+const jour = (d: string) => new Date(d).toLocaleDateString('fr-FR')
+
 const heure = (d: string) =>
   new Date(d).toLocaleString('fr-FR', {
     day: '2-digit',
@@ -565,6 +579,15 @@ export function Boutiques() {
   const [params, setParams] = useSearchParams()
   const retour = RETOURS[params.get('shopify') ?? '']
   const gerer = peut('configuration.modifier')
+  const historique = useDonnees<ImportHistorique[]>('/shopify/historique')
+  const actif = historique.donnees?.some((h) => h.etat === 'en_attente' || h.etat === 'en_cours')
+  const rechargerHistorique = historique.recharger
+  // Barre de progression : relue toutes les 3 s tant qu'un import tourne.
+  useEffect(() => {
+    if (!actif) return
+    const minuterie = window.setInterval(rechargerHistorique, 3000)
+    return () => window.clearInterval(minuterie)
+  }, [actif, rechargerHistorique])
   return (
     <>
       <PageHeader
@@ -649,6 +672,13 @@ export function Boutiques() {
                 </Button>
               )}
             </div>
+            {b.etat === 'connectee' && (
+              <HistoriqueBoutique
+                h={historique.donnees?.find((h) => h.boutique_id === b.id)}
+                gerer={gerer}
+                onRelance={rechargerHistorique}
+              />
+            )}
           </Card>
         ))}
       </div>
@@ -666,6 +696,76 @@ export function Boutiques() {
         <ConnecterShopify domaineInitial={connexion} onClose={() => setConnexion(null)} />
       )}
     </>
+  )
+}
+
+const ETATS_IMPORT = {
+  en_attente: 'Import de l’historique en attente…',
+  en_cours: 'Import de l’historique en cours',
+  fini: 'Historique importé',
+  erreur: 'Import arrêté',
+}
+
+function HistoriqueBoutique({
+  h,
+  gerer,
+  onRelance,
+}: {
+  h: ImportHistorique | undefined
+  gerer: boolean
+  onRelance: () => void
+}) {
+  const { envoyer, enCours, erreur } = useEnvoi()
+  if (!h) return null
+  const tourne = h.etat === 'en_attente' || h.etat === 'en_cours'
+  const part = h.etat === 'fini' ? 1 : h.total ? Math.min(1, h.lignes / h.total) : tourne ? 0.04 : 0
+  const relancer = async () => {
+    if (await envoyer(`/shopify/boutiques/${h.boutique_id}/historique`, { methode: 'POST' }))
+      onRelance()
+  }
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-line p-3 text-[12.5px]">
+      <div className="flex items-center justify-between gap-2">
+        <b>{h.etat ? ETATS_IMPORT[h.etat] : 'Historique pas encore importé'}</b>
+        {h.etat && h.etat !== 'erreur' && (
+          <span className="text-muted">
+            {h.lignes.toLocaleString('fr-FR')}
+            {h.total !== null ? ` / ${h.total.toLocaleString('fr-FR')}` : ''} commandes
+          </span>
+        )}
+      </div>
+      {h.etat && (
+        <div
+          role="progressbar"
+          aria-label="Progression de l’import"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(part * 100)}
+          className="h-3 overflow-hidden rounded-full bg-line"
+        >
+          <div className="kroad relative h-3" style={{ width: `${Math.round(part * 100)}%` }} />
+        </div>
+      )}
+      {h.du && h.au && (
+        <span className="text-muted">
+          Du {jour(h.du)} au {jour(h.au)} · les commandes suivantes arrivent en direct
+        </span>
+      )}
+      {h.limite_60_jours && (
+        <span className="text-warn">
+          Historique limité à 60 jours : Shopify n’a pas encore accordé l’accès à tout l’historique.
+        </span>
+      )}
+      {h.etat === 'erreur' && h.erreur && <span className="text-neg">{h.erreur}</span>}
+      <MessageErreur texte={erreur} />
+      {gerer && !tourne && (
+        <div>
+          <Button size="sm" disabled={enCours} onClick={() => void relancer()}>
+            {h.etat === 'erreur' ? 'Reprendre l’import' : 'Relancer l’import'}
+          </Button>
+        </div>
+      )}
+    </div>
   )
 }
 

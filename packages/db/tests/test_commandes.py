@@ -112,7 +112,7 @@ def test_droits_par_role_sur_les_commandes_et_les_produits(bd: Any) -> None:
         assert bd.execute(
             "update commandes set statut = 'confirmee' where id = %s returning 1", (x["commande"],)
         ).fetchall()
-        assert bd.execute("update clients set liste_noire = true returning 1").fetchall()
+        assert bd.execute("update clients set nom = 'Awa' returning 1").fetchall()
         refuse(
             bd,
             "insert into produits (boutique_id, nom, niche_id, prix_achat) values (%s, 'X', 1, 1)",

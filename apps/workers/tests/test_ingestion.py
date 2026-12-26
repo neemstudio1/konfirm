@@ -242,3 +242,49 @@ def test_de_bout_en_bout_par_la_file(base: Base, monkeypatch: pytest.MonkeyPatch
     assert base.lignes("select traite_le is not null as fait from webhooks_recus") == [
         {"fait": True}
     ]
+
+
+# --- J06 : liste noire ------------------------------------------------------------------------
+
+
+def test_numero_en_liste_noire_commande_suspecte_sans_message(base: Base) -> None:
+    from konfirm_workers.envoi import peut_ecrire_automatiquement
+
+    base.executer(
+        "insert into liste_noire (organisation_id, telephone) values (%s, '+2250707123456')",
+        base.org,
+    )
+    assert base.ingerer(commande_shopify()) == "creee"
+    commande = base.lignes("select id, statut::text, motif from commandes")[0]
+    assert (commande["statut"], commande["motif"]) == ("a_traiter", "liste_noire")
+
+    async def peut(ident: Any) -> bool:
+        async with await psycopg.AsyncConnection.connect(base.url, row_factory=dict_row) as cx:
+            return await peut_ecrire_automatiquement(cx, ident)
+
+    assert asyncio.run(peut(commande["id"])) is False
+    # retiré de la liste noire : les messages automatiques redeviennent possibles
+    base.executer("delete from liste_noire")
+    assert asyncio.run(peut(commande["id"])) is True
+
+
+def test_liste_noire_partagee_entre_boutiques(base: Base) -> None:
+    """Bloqué depuis une boutique, le numéro l'est pour toute l'organisation."""
+    base.executer(
+        "insert into liste_noire (organisation_id, telephone) values (%s, '+2250707123456')",
+        base.org,
+    )
+    autre = base.lignes(
+        "insert into boutiques (organisation_id, nom, domaine_shopify, etat)"
+        " values (%s, 'Deux', 'deux.myshopify.com', 'connectee') returning id",
+        base.org,
+    )[0]["id"]
+    base.executer(
+        "insert into boutique_marches (boutique_id, marche_id)"
+        " select %s, id from marches where organisation_id = %s and code = 'CI'",
+        autre,
+        base.org,
+    )
+    deuxieme = Base(base.url, autre, base.org)
+    assert deuxieme.ingerer(commande_shopify(id=7_700_000_001)) == "creee"
+    assert base.lignes("select motif from commandes") == [{"motif": "liste_noire"}]

@@ -1,9 +1,13 @@
-"""Un faux Shopify pour les tests : échange de code, rafraîchissement, GraphQL des webhooks."""
+"""Un faux Shopify pour les tests : échange de code, rafraîchissement, GraphQL des webhooks
+et des commandes passées (pages, comptage, limite de débit, panne)."""
 
 import base64
 import hashlib
 import hmac
 import json
+import re
+from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -30,6 +34,13 @@ class FauxShopify:
         self.rafraichissements = 0
         self.refuser_rafraichissement = False
         self.appels: list[str] = []
+        # Historique : commandes passées (nœuds GraphQL), triées par date de création.
+        self.commandes: list[dict[str, Any]] = []
+        self.ralentir = 0  # nombre de réponses « THROTTLED » à renvoyer avant de répondre
+        self.panne_a_la_page: int | None = None  # n° de page (0, 1…) qui répond 500, une fois
+        self.pages_lues = 0
+        self.apres_page: Callable[[int], None] | None = None  # appelé après chaque page servie
+        self.jetons_vus: list[str] = []
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.repondre)
@@ -65,13 +76,49 @@ class FauxShopify:
         if chemin.endswith("/graphql.json"):
             if not requete.headers.get("X-Shopify-Access-Token", "").startswith("shpat_"):
                 return httpx.Response(401)
+            self.jetons_vus.append(requete.headers["X-Shopify-Access-Token"])
             corps = json.loads(requete.content)
+            if "orders(" in corps["query"]:
+                if self.ralentir:
+                    self.ralentir -= 1
+                    return httpx.Response(200, json=RALENTI)
+                if self.panne_a_la_page == self.pages_lues:
+                    self.panne_a_la_page = None
+                    return httpx.Response(500)
+                self.pages_lues += 1
+                reponse = httpx.Response(
+                    200, json={"data": self.graphql(corps["query"], corps["variables"])}
+                )
+                if self.apres_page is not None:
+                    self.apres_page(self.pages_lues)
+                return reponse
             return httpx.Response(
                 200, json={"data": self.graphql(corps["query"], corps["variables"])}
             )
         return httpx.Response(404)
 
+    def _filtrees(self, recherche: str) -> list[dict[str, Any]]:
+        debut, fin = (datetime.fromisoformat(d) for d in re.findall(r"'([^']+)'", recherche))
+        return [
+            c
+            for c in self.commandes
+            if debut <= datetime.fromisoformat(c["createdAt"].replace("Z", "+00:00")) < fin
+        ]
+
     def graphql(self, requete: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if "ordersCount(" in requete:
+            return {"ordersCount": {"count": len(self._filtrees(variables["recherche"]))}}
+        if "orders(" in requete:
+            toutes = self._filtrees(variables["recherche"])
+            debut = int(variables["apres"] or 0)
+            page = toutes[debut : debut + 50]
+            suite = debut + 50 < len(toutes)
+            return {
+                "orders": {
+                    "nodes": page,
+                    "pageInfo": {"hasNextPage": suite, "endCursor": str(debut + 50)},
+                }
+            }
         if "shop {" in requete:
             return {"shop": {"name": "Kola Nutrition"}}
         if "webhookSubscriptions(" in requete:
@@ -103,6 +150,45 @@ class FauxShopify:
                 }
             }
         raise AssertionError(f"requête inattendue : {requete}")
+
+
+RALENTI = {
+    "errors": [{"message": "Throttled", "extensions": {"code": "THROTTLED"}}],
+    "extensions": {
+        "cost": {
+            "requestedQueryCost": 300,
+            "throttleStatus": {"currentlyAvailable": 100, "restoreRate": 100},
+        }
+    },
+}
+
+
+def commande_passee(
+    n: int,
+    creee_le: str,
+    produit: int | None = 9_100_000_001,
+    pays: str | None = "CI",
+    test: bool = False,
+) -> dict[str, Any]:
+    """Un nœud « order » de l'API GraphQL, comme le lit l'import de l'historique."""
+    lignes = (
+        [
+            {
+                "title": f"Produit {produit}",
+                "product": {"id": f"gid://shopify/Product/{produit}"},
+                "originalUnitPriceSet": {"shopMoney": {"amount": "12500.0", "currencyCode": "XOF"}},
+            }
+        ]
+        if produit is not None
+        else [{"title": "Article perso", "product": None, "originalUnitPriceSet": None}]
+    )
+    return {
+        "id": f"gid://shopify/Order/{n}",
+        "createdAt": creee_le,
+        "test": test,
+        "shippingAddress": {"countryCodeV2": pays} if pays else None,
+        "lineItems": {"nodes": lignes},
+    }
 
 
 def commande_shopify(**autres: Any) -> dict[str, Any]:

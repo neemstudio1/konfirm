@@ -14,6 +14,7 @@ create type role_membre as enum ('proprietaire','administrateur','media_buyer','
 create type statut_commande as enum ('nouvelle','contactee','discussion','a_traiter','confirmee','reportee','liste_attente','injoignable','annulee','envoyee','en_livraison','livree','refusee');
 create type statut_fiche as enum ('test','valide','a_commander','transit','vente','pause','arrete');
 create type phase_produit as enum ('test','catalogue','rejete');
+create type etat_import as enum ('en_attente','en_cours','fini','erreur');
 create type verdict_test as enum ('cours','prolonge','valide','rejete');
 create type mode_transport as enum ('avion','bateau');
 create type type_compte as enum ('mobile_money','banque');
@@ -276,12 +277,24 @@ create table clients (                                    -- clients d'une bouti
   telephone text,                                          -- E.164 ; vide si le numéro reçu est mal formé
   nom text,
   villes text[] not null default '{}',
-  score_risque smallint not null default 0,
-  liste_noire boolean not null default false,
   sans_whatsapp boolean not null default false,
   stop boolean not null default false,                     -- a écrit STOP
   cree_le timestamptz not null default now(),
-  unique (boutique_id, telephone)
+  unique (boutique_id, telephone)                          -- score : calculé (packages/chiffres), jamais stocké
+);
+create table liste_noire (                                 -- un numéro pour toute l'organisation (J06)
+  id uuid primary key default gen_random_uuid(),
+  organisation_id uuid not null references organisations(id) on delete cascade,
+  telephone text not null,                                 -- E.164
+  cree_le timestamptz not null default now(),
+  unique (organisation_id, telephone)
+);
+create table signalements_liste_noire (                    -- qui a signalé le numéro, et pourquoi
+  liste_noire_id uuid not null references liste_noire(id) on delete cascade,
+  utilisateur_id uuid not null references utilisateurs(id) on delete cascade,
+  motif text,
+  signale_le timestamptz not null default now(),
+  primary key (liste_noire_id, utilisateur_id)
 );
 create table commandes (                                   -- organisation retrouvée par la boutique
   id uuid primary key default gen_random_uuid(),
@@ -339,23 +352,25 @@ create table commandes_incompletes (
   recuperee_commande_id uuid references commandes(id),
   cree_le timestamptz not null default now()
 );
-create table imports_shopify (
+create table imports_shopify (                             -- suivi et reprise de l'import (J06)
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
   boutique_id uuid not null references boutiques(id) on delete cascade,
-  du date not null, au date not null,
-  etat text not null default 'en_attente',                 -- en_attente | en_cours | fini | erreur
-  curseur text,                                            -- reprise
-  lignes int not null default 0,
+  du date not null, au date not null,                      -- au : veille de la première connexion
+  etat etat_import not null default 'en_attente',
+  curseur text,                                            -- reprise après coupure
+  lignes int not null default 0,                           -- commandes lues
+  total int,                                               -- annoncé par Shopify, pour la barre
   erreur text,
-  cree_le timestamptz not null default now()
+  cree_le timestamptz not null default now(),
+  maj_le timestamptz not null default now(),
+  check (du <= au)                                         -- un seul import en attente ou en cours par boutique
 );
-create table historique_commandes_jour (                   -- historique importé, déjà agrégé
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  produit_id uuid not null references produits(id) on delete cascade  -- était la fiche, à revoir au module,
-  jour date not null,
-  commandes int not null,
-  primary key (produit_id, jour)
+create table historique_commandes_jour (                   -- historique importé, déjà agrégé (J06)
+  produit_id uuid not null references produits(id) on delete cascade,
+  jour date not null,                                      -- fuseau de l'organisation
+  pays text not null,                                      -- adresse de livraison, 'XX' si inconnu
+  commandes int not null check (commandes > 0),            -- hors commandes de test
+  primary key (produit_id, jour, pays)
 );
 create table liste_attente (
   id uuid primary key default gen_random_uuid(),

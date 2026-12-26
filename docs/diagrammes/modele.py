@@ -246,8 +246,6 @@ TABLES: dict[str, dict] = {
             ("telephone", "text?", "· E.164, vide si mal formé"),
             ("nom", "text?", ""),
             ("villes", "text[]", "= {}"),
-            ("score_risque", "smallint", "= 0"),
-            ("liste_noire", "boolean", "= false"),
             ("sans_whatsapp", "boolean", "= false"),
             ("stop", "boolean", "= false · a écrit STOP"),
             ("cree_le", "timestamptz", "= maintenant"),
@@ -312,6 +310,52 @@ TABLES: dict[str, dict] = {
         ],
         "contraintes": ["unique (boutique_id, webhook_id)"],
     },
+    # ---- J06 ----
+    "imports_shopify": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("boutique_id", "uuid", "{FK}"),
+            ("du", "date", ""),
+            ("au", "date", "· veille de la connexion"),
+            ("etat", "etat_import", "= 'en_attente'"),
+            ("curseur", "text?", "· reprise après coupure"),
+            ("lignes", "int", "= 0 · commandes lues"),
+            ("total", "int?", "· annoncé par Shopify, pour la barre"),
+            ("erreur", "text?", "· sans secret"),
+            ("cree_le", "timestamptz", "= maintenant"),
+            ("maj_le", "timestamptz", "= maintenant"),
+        ],
+        "contraintes": ["du <= au", "un seul import en cours par boutique"],
+    },
+    "historique_commandes_jour": {
+        "colonnes": [
+            ("produit_id", "uuid", "{PK} {FK}"),
+            ("jour", "date", "{PK} · fuseau de l'organisation"),
+            ("pays", "text", "{PK} · adresse de livraison, 'XX' si inconnu"),
+            ("commandes", "int", "> 0"),
+        ],
+        "contraintes": ["primary key (produit_id, jour, pays)", "hors commandes de test"],
+    },
+    "liste_noire": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("organisation_id", "uuid", "{FK}"),
+            ("telephone", "text", "· E.164"),
+            ("cree_le", "timestamptz", "= maintenant"),
+        ],
+        "contraintes": ["unique (organisation_id, telephone)", "retrait = suppression, notée au journal d'audit"],
+    },
+    "signalements_liste_noire": {
+        "genre": "association",
+        "stereotype": "classe d'association (utilisateurs – liste_noire)",
+        "colonnes": [
+            ("liste_noire_id", "uuid", "{PK} {FK}"),
+            ("utilisateur_id", "uuid", "{PK} {FK}"),
+            ("motif", "text?", ""),
+            ("signale_le", "timestamptz", "= maintenant"),
+        ],
+        "contraintes": ["primary key (liste_noire_id, utilisateur_id)"],
+    },
 }
 
 ENUMS = {
@@ -322,6 +366,7 @@ ENUMS = {
     "statut_fiche": "test, valide, a_commander, transit, vente, pause, arrete",
     "phase_produit": "test, catalogue, rejete",
     "mode_transport": "avion, bateau",
+    "etat_import": "en_attente, en_cours, fini, erreur",
 }
 
 # Liens : (de, vers, carte côté « de », carte côté « vers », nom, genre).
@@ -352,7 +397,15 @@ LIENS = {
     "agences_commandes": ("agences", "commandes", "0..1", "0..*", "livrée par", "simple"),
     "commandes_lignes": ("commandes", "lignes_commande", "1", "1..*", "", "compo"),
     "boutiques_webhooks": ("boutiques", "webhooks_recus", "1", "0..*", "", "compo"),
+    "boutiques_imports": ("boutiques", "imports_shopify", "1", "0..*", "", "compo"),
+    "produits_historique": ("produits", "historique_commandes_jour", "1", "0..*", "", "compo"),
+    "org_liste_noire": ("organisations", "liste_noire", "1", "0..*", "", "compo"),
+    "utilisateurs_liste_noire": ("utilisateurs", "liste_noire", "0..*", "0..*", "signale", "simple"),
 }
 
 # Tables d'association rattachées à un lien (trait pointillé).
-ATTACHES = {"membres": "utilisateurs_organisations", "boutique_marches": "boutiques_marches"}
+ATTACHES = {
+    "membres": "utilisateurs_organisations",
+    "boutique_marches": "boutiques_marches",
+    "signalements_liste_noire": "utilisateurs_liste_noire",
+}
