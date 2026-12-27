@@ -102,6 +102,69 @@ const REPONSES: Record<string, unknown> = {
     },
   ],
 }
+const ETAPES_VIDES = Object.fromEntries(
+  ['confirmer', 'relancer', 'route', 'livrees', 'perdues'].map((e) => [
+    e,
+    { commandes: 0, montant: 0, part: null },
+  ]),
+)
+const COMMANDE = {
+  id: 'c42',
+  numero: '#1042',
+  origine: 'shopify',
+  statut: 'nouvelle',
+  motif: null,
+  montant: 15000,
+  unites: 1,
+  en_test: false,
+  recue_le: '2026-12-27T10:00:00Z',
+  livree_le: null,
+  ville: 'Cocody',
+  adresse: null,
+  reprise_en_main: false,
+  boutique_id: 'b1',
+  boutique: 'Kola',
+  produit: 'Crème',
+  client: 'Awa',
+  telephone: '+2250707123456',
+  pays: 'CI',
+  risque: 20,
+  etiquettes: [],
+}
+REPONSES['/commandes'] = {
+  commandes: [COMMANDE],
+  total: 1,
+  par_page: 30,
+  trajet: { ...ETAPES_VIDES, confirmer: { commandes: 1, montant: 15000, part: '100.0' } },
+  par_statut: { nouvelle: 1 },
+  commandes_reelles: 1,
+  tests: 0,
+  etiquettes: { risque: 0, sans_reponse: 0, gros_panier: 0 },
+  etapes: {
+    confirmer: ['nouvelle', 'contactee', 'discussion', 'a_traiter'],
+    relancer: ['injoignable', 'reportee', 'liste_attente'],
+    route: ['confirmee', 'envoyee', 'en_livraison'],
+    livrees: ['livree'],
+    perdues: ['annulee', 'refusee'],
+  },
+}
+REPONSES['/commandes/42'] = {
+  ...COMMANDE,
+  marche: { nom: "Côte d'Ivoire", fuseau: 'Africa/Abidjan' },
+  historique: [
+    {
+      id: 'h1',
+      ancien: null,
+      nouveau: 'nouvelle',
+      motif: null,
+      par: 'import',
+      cree_le: '2026-12-27T10:00:00Z',
+      membre: null,
+    },
+  ],
+  notes: [],
+  autres_commandes: [],
+}
 const fausseApi: Api = async <T,>(chemin: string) => (REPONSES[chemin] ?? []) as T
 
 function contexte(p: Partial<ContexteSession> = {}): ContexteSession {
@@ -232,6 +295,17 @@ describe('connexion et organisation', () => {
     ouvrir('/')
     expect(screen.getByText('Neem Shop')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Se déconnecter' })).toBeTruthy()
+  })
+})
+
+describe('commandes', () => {
+  test('la liste montre le trajet et la fiche prend le numéro pour titre', async () => {
+    ouvrir('/commandes')
+    expect(await screen.findByText('Le trajet de tes 1 commandes')).toBeTruthy()
+    expect(screen.getByText('Awa')).toBeTruthy()
+    ouvrir('/commandes/42')
+    expect(await screen.findByRole('heading', { name: 'Commande #1042' })).toBeTruthy()
+    expect(screen.getByText('Commande reçue · Shopify (Kola)')).toBeTruthy()
   })
 })
 

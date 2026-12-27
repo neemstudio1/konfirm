@@ -15,6 +15,8 @@ create type statut_commande as enum ('nouvelle','contactee','discussion','a_trai
 create type statut_fiche as enum ('test','valide','a_commander','transit','vente','pause','arrete');
 create type phase_produit as enum ('test','catalogue','rejete');
 create type etat_import as enum ('en_attente','en_cours','fini','erreur');
+create type origine_commande as enum ('shopify','manuelle');          -- J07
+create type auteur_statut as enum ('humain','agent','livreur','import'); -- J07
 create type verdict_test as enum ('cours','prolonge','valide','rejete');
 create type mode_transport as enum ('avion','bateau');
 create type type_compte as enum ('mobile_money','banque');
@@ -299,7 +301,8 @@ create table signalements_liste_noire (                    -- qui a signalé le 
 create table commandes (                                   -- organisation retrouvée par la boutique
   id uuid primary key default gen_random_uuid(),
   boutique_id uuid not null references boutiques(id),      -- jamais supprimée avec la boutique : c'est un fait
-  shopify_id text not null,
+  shopify_id text,                                         -- vide pour une commande saisie à la main (J07)
+  origine origine_commande not null default 'shopify',     -- J07 : shopify_id présent si et seulement si shopify
   numero text,
   produit_id uuid not null references produits(id),        -- produit principal ; même boutique (déclencheur)
   client_id uuid not null references clients(id),          -- même boutique (déclencheur)
@@ -320,7 +323,7 @@ create table commandes (                                   -- organisation retro
   cree_le timestamptz not null default now(),
   modifie_le timestamptz not null default now(),
   shopify_modifiee_le timestamptz,                         -- dernière version Shopify appliquée
-  unique (boutique_id, shopify_id)                         -- idempotence du webhook
+  unique (boutique_id, shopify_id)                         -- idempotence du webhook ; jamais supprimée
 );
 create index on commandes (boutique_id, recue_le);
 create index on commandes (boutique_id, livree_le) where livree_le is not null;
@@ -334,12 +337,21 @@ create table lignes_commande (
   prix_unitaire bigint not null,
   offre text
 );
-create table notes_commande (
+create table notes_commande (                              -- J07 · organisation retrouvée par la commande
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
   commande_id uuid not null references commandes(id) on delete cascade,
-  texte text not null,
-  auteur_id uuid references membres(id),
+  texte text not null,                                     -- 1 à 2 000 caractères ; jamais modifiée ni supprimée
+  auteur_id uuid references membres(id),                   -- le membre connecté (déclencheur)
+  cree_le timestamptz not null default now()
+);
+create table historique_statuts (                          -- J07 · écrite par le déclencheur à chaque statut
+  id uuid primary key default gen_random_uuid(),
+  commande_id uuid not null references commandes(id) on delete cascade,
+  ancien statut_commande,                                  -- vide à la création
+  nouveau statut_commande not null,
+  motif text,
+  par auteur_statut not null,
+  membre_id uuid references membres(id),                   -- si par = humain ou livreur
   cree_le timestamptz not null default now()
 );
 create table commandes_incompletes (

@@ -90,10 +90,49 @@ VUES["j06"] = {
     ],
 }
 
+VUES["j07"] = {
+    "fichier": "konfirm-j07-tables.png",
+    "titre": "J07 · Suivi des commandes : statuts, notes, saisie à la main (diagramme de classes)",
+    "sous_titre": "Validé le 27 décembre 2026 · les tables grises étaient déjà validées",
+    "taille": (2300, 1700),
+    "tables": {
+        "organisations": {"xy": (60, 130), **VALIDEE, "stereotype": "déjà validée (J03)", "colonnes": ["id", "nom"]},
+        "utilisateurs": {"xy": (1860, 130), **VALIDEE, "stereotype": "déjà validée (J03)", "colonnes": ["id", "nom", "email"]},
+        "membres": {"xy": (1080, 290), **VALIDEE, "stereotype": "déjà validée (J03) · classe d'association", "colonnes": ["id", "organisation_id", "utilisateur_id", "role"]},
+        "boutiques": {"xy": (60, 560), **VALIDEE, "stereotype": "déjà validée (J05)", "colonnes": ["id", "organisation_id", "nom"]},
+        "commandes": {
+            "xy": (500, 560),
+            "stereotype": "entity · J05 · mise à jour : shopify_id facultatif, origine ajoutée",
+            "colonnes": ["id", "boutique_id", "shopify_id", "origine", "numero", "client_id", "produit_id", "montant", "statut", "motif", "en_test", "recue_le", "livree_le", "modifie_le"],
+        },
+        "notes_commande": {"xy": (1080, 600)},
+        "historique_statuts": {"xy": (1080, 900)},
+    },
+    "liens": [
+        ("utilisateurs_organisations", "d", "g", {"y": 190}),
+        ("org_boutiques", "b", "h", {"x": 160}),
+        ("boutiques_commandes", "d", "g", {"y": 640}),
+        ("commandes_notes", "d", "g", {"y": 680}),
+        ("commandes_historique", "d", "g", {"y": 920}),
+        ("membres_notes", "b", "h", {"x": 1200}),
+        ("membres_historique", "d", "d", {"fd": 0.6, "via": 1620, "fv": 0.3}),
+    ],
+    "enums": ["statut_commande", "origine_commande", "auteur_statut"],
+    "legende": (60, 1060),
+    "regles": [
+        "Une commande n'est jamais supprimée : on l'annule par son statut (annulee, refusee). Aucune suppression permise, même pour le propriétaire.",
+        "Chaque changement de statut passe par un seul service : il change la commande et écrit une ligne d'historique (de quoi à quoi, qui, quand, motif) dans la même transaction.",
+        "par = humain (confirmatrice…), agent (IA), livreur, import (Shopify) ; membre_id rempli pour humain et livreur.",
+        "Commande saisie à la main : origine = manuelle, sans shopify_id ; elle suit le même trajet que les autres.",
+        "Pas d'organisation_id en double : notes et historique la retrouvent par la commande (RLS par la commande).",
+        "Une commande de test (en_test) n'entre dans aucun compteur ni aucun taux.",
+    ],
+}
+
 VUES["base"] = {
     "fichier": "konfirm-base-complete.png",
     "titre": "Base complète (diagramme de classes)",
-    "sous_titre": "J03, J04 et J05 validées · J06 à valider · 26 décembre 2026",
+    "sous_titre": "J03 à J07 validées · 27 décembre 2026",
     "taille": (4100, 3020),
     "tables": {
         "organisations": {"xy": (60, 470)},
@@ -122,6 +161,8 @@ VUES["base"] = {
         "imports_shopify": {"xy": (700, 1330), "stereotype": "entity · J06"},
         "liste_noire": {"xy": (380, 1330), "stereotype": "entity · J06"},
         "signalements_liste_noire": {"xy": (1060, 2760)},
+        "historique_statuts": {"xy": (1800, 1340), "stereotype": "entity · J07"},
+        "notes_commande": {"xy": (2420, 1340), "stereotype": "entity · J07"},
     },
     "liens": [
         ("org_boutiques", "d", "g", {"fd": 0.3}),
@@ -153,6 +194,10 @@ VUES["base"] = {
         ("boutiques_imports", "b", "h", {"x": 840}),
         ("org_liste_noire", "d", "g", {"fd": 0.95, "via": 360, "fv": 0.2}),
         ("utilisateurs_liste_noire", "b", "b", {"fd": 0.9, "via": 2690, "fv": 0.25}),
+        ("commandes_historique", "b", "h", {"x": 1900}),
+        ("commandes_notes", "b", "h", {"fd": 0.85, "fv": 0.2}),
+        ("membres_notes", "b", "h", {"fd": 0.1, "fv": 0.85}),
+        ("membres_historique", "b", "b", {"fd": 0.3, "via": 1690, "fv": 0.5}),
     ],
     "legende": (3000, 130),
     "regles": [
@@ -160,7 +205,8 @@ VUES["base"] = {
         "RLS : par organisation_id, ou par le parent (marché, boutique, commande).",
         "Un produit appartient à une seule boutique.",
         "Client : appartient à une boutique (un numéro par boutique) ; une commande et son client sont de la même boutique (déclencheur).",
-        "marches.code : un des 15 pays du référentiel technique.marches_reference.",
+        "marches.code : un pays du référentiel mondial technique.marches_reference (242 pays).",
         "Liste noire : par numéro, pour toute l'organisation ; le score du client se calcule, il n'est pas stocké.",
+        "Commande : jamais supprimée ; chaque changement de statut écrit historique_statuts (qui, quand, motif).",
     ],
 }

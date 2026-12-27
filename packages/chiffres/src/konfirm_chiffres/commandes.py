@@ -27,3 +27,35 @@ def taux_confirmation(recues: int, confirmees: int) -> Decimal | None:
 def taux_livraison(confirmees: int, livrees: int) -> Decimal | None:
     """`livrees` : celles des confirmées qui sont déjà livrées."""
     return _part(confirmees, livrees)
+
+
+# Trajet des commandes (section 3.7) : 4 arrêts et une sortie de route. Chaque statut est dans
+# exactement une étape ; une commande de test ne compte dans aucune.
+ETAPES: dict[str, tuple[str, ...]] = {
+    "confirmer": ("nouvelle", "contactee", "discussion", "a_traiter"),
+    "relancer": ("injoignable", "reportee", "liste_attente"),
+    "route": ("confirmee", "envoyee", "en_livraison"),
+    "livrees": ("livree",),
+    "perdues": ("annulee", "refusee"),
+}
+
+
+def etape_de(statut: str) -> str:
+    for etape, statuts in ETAPES.items():
+        if statut in statuts:
+            return etape
+    raise ValueError(f"statut inconnu : {statut}")
+
+
+def trajet(par_statut: dict[str, tuple[int, int]]) -> dict[str, dict[str, int | Decimal | None]]:
+    """Commandes et montant par étape, et leur part du total.
+
+    `par_statut` : statut → (commandes, montant), hors commandes de test.
+    """
+    total = sum(n for n, _ in par_statut.values())
+    resultat: dict[str, dict[str, int | Decimal | None]] = {}
+    for etape, statuts in ETAPES.items():
+        n = sum(par_statut.get(s, (0, 0))[0] for s in statuts)
+        montant = sum(par_statut.get(s, (0, 0))[1] for s in statuts)
+        resultat[etape] = {"commandes": n, "montant": montant, "part": _part(total, n)}
+    return resultat
