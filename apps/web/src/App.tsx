@@ -19,6 +19,8 @@ import {
   Transitaires,
 } from './pages/Configuration'
 import Clients from './pages/Clients'
+import Commandes from './pages/Commandes'
+import FicheCommande from './pages/FicheCommande'
 import Equipe from './pages/Equipe'
 import Introuvable from './pages/Introuvable'
 import PagePrevue from './pages/PagePrevue'
@@ -35,6 +37,9 @@ const ECRANS: Record<string, () => React.ReactElement> = {
   '/comptes': Comptes,
   '/integrations': Integrations,
   '/clients': Clients,
+  '/commandes': () => <Commandes />,
+  '/commandes/:id': FicheCommande,
+  '/a-traiter': () => <Commandes preset="a_traiter" />,
 }
 
 // Toute page de l'application exige une session et une organisation.

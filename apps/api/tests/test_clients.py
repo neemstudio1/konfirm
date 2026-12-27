@@ -37,8 +37,13 @@ class Donnees:
         return b, produit
 
     def commande(
-        self, boutique: Any, telephone: str | None, statut: str, motif: str | None = None
-    ) -> None:
+        self,
+        boutique: Any,
+        telephone: str | None,
+        statut: str,
+        motif: str | None = None,
+        en_test: bool = False,
+    ) -> Any:
         b, produit = boutique
         if telephone is None:
             client = self.un("insert into clients (boutique_id) values (%s) returning id", b)
@@ -51,9 +56,9 @@ class Donnees:
                 telephone,
             )
         self.n += 1
-        self.un(
+        return self.un(
             "insert into commandes (boutique_id, shopify_id, produit_id, client_id, montant,"
-            " recue_le, statut, motif) values (%s, %s, %s, %s, 15000, now(), %s, %s)"
+            " recue_le, statut, motif, en_test) values (%s, %s, %s, %s, 15000, now(), %s, %s, %s)"
             " returning id",
             b,
             str(self.n),
@@ -61,6 +66,7 @@ class Donnees:
             client,
             statut,
             motif,
+            en_test,
         )
 
 

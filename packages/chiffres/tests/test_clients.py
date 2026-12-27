@@ -42,3 +42,11 @@ def test_segments() -> None:
 def test_risque_est_l_envers_du_score() -> None:
     assert risque_client(Historique(4, 3, 1, 0)) == 25
     assert risque_client(Historique(2, 0, 0, 0)) is None
+
+
+def test_niveau_de_risque() -> None:
+    from konfirm_chiffres.clients import niveau_risque
+
+    assert [niveau_risque(r) for r in (None, 0, 29, 30, 59, 60, 100)] == [
+        None, "faible", "faible", "moyen", "moyen", "eleve", "eleve",
+    ]  # fmt: skip

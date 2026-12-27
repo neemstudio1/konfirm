@@ -41,6 +41,13 @@ def risque_client(h: Historique) -> int | None:
     return None if score is None else 100 - score
 
 
+def niveau_risque(risque: int | None) -> str | None:
+    """Faible sous 30, moyen sous 60, élevé au-delà (comme l'écran) ; None sans historique."""
+    if risque is None:
+        return None
+    return "faible" if risque < 30 else "moyen" if risque < 60 else "eleve"
+
+
 def segments(h: Historique, en_liste_noire: bool) -> list[str]:
     """Étiquettes de l'écran Clients : fidele, a_surveiller, bloque."""
     etiquettes: list[str] = []

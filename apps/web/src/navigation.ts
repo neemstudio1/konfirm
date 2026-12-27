@@ -232,7 +232,7 @@ export const ROUTES: { path: string; titre: string; module: string }[] = [
   { path: '/saisie/reversements', titre: 'Reversements des agences', module: 'M11' },
   { path: '/commandes', titre: 'Commandes', module: 'M3' },
   { path: '/commandes/:id', titre: 'Fiche commande', module: 'M3' },
-  { path: '/a-traiter', titre: 'Commandes à traiter', module: 'M3' },
+  { path: '/a-traiter', titre: 'À traiter', module: 'M3' },
   { path: '/clients', titre: 'Clients', module: 'M3' },
   { path: '/conversations', titre: 'Conversations', module: 'M4' },
   { path: '/whatsapp', titre: 'WhatsApp', module: 'M4' },

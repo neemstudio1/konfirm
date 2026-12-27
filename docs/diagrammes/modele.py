@@ -256,7 +256,8 @@ TABLES: dict[str, dict] = {
         "colonnes": [
             ("id", "uuid", "{PK}"),
             ("boutique_id", "uuid", "{FK}"),
-            ("shopify_id", "text", ""),
+            ("shopify_id", "text?", "· vide pour une commande saisie à la main"),
+            ("origine", "origine_commande", "= 'shopify' · J07"),
             ("numero", "text?", ""),
             ("produit_id", "uuid", "{FK} · produit principal"),
             ("client_id", "uuid", "{FK}"),
@@ -283,7 +284,11 @@ TABLES: dict[str, dict] = {
             ("modifie_le", "timestamptz", "= maintenant"),
             ("shopify_modifiee_le", "timestamptz?", ""),
         ],
-        "contraintes": ["unique (boutique_id, shopify_id) · idempotence du webhook"],
+        "contraintes": [
+            "unique (boutique_id, shopify_id) · idempotence du webhook",
+            "shopify_id obligatoire si origine = 'shopify'",
+            "jamais supprimée : on change son statut",
+        ],
     },
     "lignes_commande": {
         "colonnes": [
@@ -356,6 +361,31 @@ TABLES: dict[str, dict] = {
         ],
         "contraintes": ["primary key (liste_noire_id, utilisateur_id)"],
     },
+    # ---- J07 ----
+    "notes_commande": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("commande_id", "uuid", "{FK}"),
+            ("texte", "text", "· 1 à 2 000 caractères"),
+            ("auteur_id", "uuid?", "{FK} · membre"),
+            ("cree_le", "timestamptz", "= maintenant"),
+        ],
+        "contraintes": ["jamais modifiée ni supprimée"],
+    },
+    "historique_statuts": {
+        "stereotype": "entity · remise en J07",
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("commande_id", "uuid", "{FK}"),
+            ("ancien", "statut_commande?", "· vide à la création"),
+            ("nouveau", "statut_commande", ""),
+            ("motif", "text?", "· liste de la section 3.7"),
+            ("par", "auteur_statut", ""),
+            ("membre_id", "uuid?", "{FK} · si par = humain ou livreur"),
+            ("cree_le", "timestamptz", "= maintenant"),
+        ],
+        "contraintes": ["écrite par le service de changement de statut, jamais à la main", "jamais modifiée ni supprimée"],
+    },
 }
 
 ENUMS = {
@@ -367,6 +397,8 @@ ENUMS = {
     "phase_produit": "test, catalogue, rejete",
     "mode_transport": "avion, bateau",
     "etat_import": "en_attente, en_cours, fini, erreur",
+    "origine_commande": "shopify, manuelle",
+    "auteur_statut": "humain, agent, livreur, import",
 }
 
 # Liens : (de, vers, carte côté « de », carte côté « vers », nom, genre).
@@ -401,6 +433,10 @@ LIENS = {
     "produits_historique": ("produits", "historique_commandes_jour", "1", "0..*", "", "compo"),
     "org_liste_noire": ("organisations", "liste_noire", "1", "0..*", "", "compo"),
     "utilisateurs_liste_noire": ("utilisateurs", "liste_noire", "0..*", "0..*", "signale", "simple"),
+    "commandes_notes": ("commandes", "notes_commande", "1", "0..*", "", "compo"),
+    "membres_notes": ("membres", "notes_commande", "0..1", "0..*", "écrit", "simple"),
+    "commandes_historique": ("commandes", "historique_statuts", "1", "1..*", "", "compo"),
+    "membres_historique": ("membres", "historique_statuts", "0..1", "0..*", "change", "simple"),
 }
 
 # Tables d'association rattachées à un lien (trait pointillé).
