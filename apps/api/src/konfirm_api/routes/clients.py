@@ -11,11 +11,18 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from konfirm_chiffres.clients import MOTIF_PAS_COMMANDE, Historique, score_client, segments
+from konfirm_chiffres.clients import (
+    MOTIF_PAS_COMMANDE,
+    Historique,
+    risque_client,
+    score_client,
+    segments,
+)
 from konfirm_db.droits import Droit
 from konfirm_integrations.telephone import masquer
 from pydantic import BaseModel, Field
 
+from konfirm_api.routes.commandes import PAYS_COMMANDE
 from konfirm_api.securite import Connexion, Membre, bd, exige_droit, journaliser
 
 routeur = APIRouter()
@@ -25,8 +32,8 @@ E164 = re.compile(r"^\+[1-9][0-9]{6,14}$")
 SEGMENTS = {"fidele", "a_surveiller", "bloque"}
 
 # Compteurs par client (hors commandes de test), regroupés ensuite par numéro.
-COMPTEURS = (
-    "select coalesce(cl.telephone, cl.id::text) as cle, cl.telephone, cl.nom, b.nom as boutique,"
+COMPTEURS = (  # PAYS_COMMANDE est un texte fixe
+    "select coalesce(cl.telephone, cl.id::text) as cle, cl.telephone, cl.nom, b.nom as boutique,"  # noqa: S608
     " count(c.id) filter (where not c.en_test)::int as commandes,"
     " count(c.id) filter (where not c.en_test and c.statut = 'livree')::int as livrees,"
     " count(c.id) filter (where not c.en_test and c.statut = 'refusee')::int as refusees,"
@@ -34,7 +41,13 @@ COMPTEURS = (
     "   and c.motif = %(pas_commande)s)::int as pas_commande,"
     " coalesce(sum(c.montant) filter (where not c.en_test and c.statut = 'livree'), 0)::bigint"
     "   as encaisse,"
-    " max(c.recue_le) as derniere"
+    " max(c.recue_le) as derniere,"
+    " (array_agg(c.id order by c.recue_le desc) filter (where c.id is not null))[1]"
+    "   as derniere_id,"
+    " (array_agg(c.numero order by c.recue_le desc) filter (where c.id is not null))[1]"
+    "   as derniere_numero,"
+    f" (array_agg({PAYS_COMMANDE} order by c.recue_le desc)"
+    "   filter (where c.id is not null))[1] as pays"
     " from clients cl join boutiques b on b.id = cl.boutique_id"
     " left join commandes c on c.client_id = cl.id"
     " where b.organisation_id = %(org)s"
@@ -57,6 +70,9 @@ def _regrouper(lignes: list[dict[str, Any]], bloques: set[str]) -> list[dict[str
                 "pas_commande": 0,
                 "encaisse": 0,
                 "derniere": None,
+                "derniere_id": None,
+                "derniere_numero": None,
+                "pays": None,
             },
         )
         c["nom"] = c["nom"] or li["nom"]
@@ -66,10 +82,14 @@ def _regrouper(lignes: list[dict[str, Any]], bloques: set[str]) -> list[dict[str
             c[champ] += li[champ]
         if li["derniere"] is not None and (c["derniere"] is None or li["derniere"] > c["derniere"]):
             c["derniere"] = li["derniere"]
+            c["derniere_id"] = li["derniere_id"]
+            c["derniere_numero"] = li["derniere_numero"]
+            c["pays"] = li["pays"]
     for c in clients.values():
         h = Historique(c["commandes"], c["livrees"], c["refusees"], c["pas_commande"])
         c["en_liste_noire"] = c["telephone"] in bloques
         c["score"] = score_client(h)
+        c["risque"] = risque_client(h)
         c["segments"] = segments(h, c["en_liste_noire"])
     return sorted(
         clients.values(),
@@ -91,6 +111,7 @@ async def liste_clients(
     cx: Bd,
     recherche: Annotated[str | None, Query(max_length=60)] = None,
     segment: Annotated[str | None, Query()] = None,
+    pays: Annotated[str | None, Query(pattern="^[A-Z]{2}$")] = None,
     limite: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> list[dict[str, Any]]:
     if segment is not None and segment not in SEGMENTS:
@@ -110,6 +131,8 @@ async def liste_clients(
     clients = _regrouper(await curseur.fetchall(), await _bloques(cx, membre))
     if segment is not None:
         clients = [c for c in clients if segment in c["segments"]]
+    if pays is not None:
+        clients = [c for c in clients if c["pays"] == pays]
     return clients[:limite]
 
 

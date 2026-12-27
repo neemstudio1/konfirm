@@ -44,6 +44,23 @@ const REPONSES: Record<string, unknown> = {
       villes: [],
     },
   ],
+  '/config/agences': [
+    {
+      id: 'a1',
+      marche_id: 'm1',
+      marche: 'CI',
+      nom: 'Rapido Express',
+      type: 'agence',
+      contact: null,
+      delai_reversement_jours: 7,
+      stockage_par_unite_mois: 0,
+      livraison: 2000,
+      colis_refuse: 1000,
+      commission_pct: '3',
+      frais_par_commande: 200,
+      active: true,
+    },
+  ],
   '/config/couts-pays': [
     {
       marche_id: 'm1',
@@ -192,13 +209,13 @@ describe('connexion et organisation', () => {
 describe('configuration', () => {
   test('marchés : les coûts appliqués viennent de l’API, agence comprise', async () => {
     ouvrir('/marches')
-    await waitFor(() => expect(screen.getByText('Tarifs de l’agence active')).toBeTruthy())
-    expect(screen.getByText('2 200 F')).toBeTruthy()
+    await waitFor(() => expect(screen.getAllByText('Rapido Express').length).toBeGreaterThan(0))
+    expect(screen.getAllByTitle('Tarif de Rapido Express')[0]?.textContent).toBe('2\u202f200')
   })
 
   test('sans le droit de modifier, pas de bouton pour ajouter', async () => {
     ouvrir('/agences', { droits: ['configuration.voir'] })
-    await waitFor(() => expect(screen.getByText('Aucune agence pour l’instant.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Rapido Express')).toBeTruthy())
     expect(screen.queryByRole('button', { name: /Nouvelle agence/ })).toBeNull()
   })
 

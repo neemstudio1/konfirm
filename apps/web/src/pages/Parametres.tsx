@@ -1,8 +1,8 @@
 // Paramètres : Compte (J03), Organisation et Réglages (J04).
 // Journal des webhooks Shopify (J05). WhatsApp et facturation viendront avec leurs modules.
-import { KeyRound, Mail, ShieldCheck } from 'lucide-react'
+import { KeyRound, Mail, ShieldCheck, Webhook } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Button, Card, CardHead, Input, PageHeader, Seg, Select } from '../components/ui'
+import { Button, Card, CardHead, Input, PageHeader, Seg, Select, cx, hm } from '../components/ui'
 import { Chargement, MessageErreur, francs, useDonnees, useEnvoi, versEntier } from '../lib/donnees'
 import { useSession } from '../lib/session'
 import { FUSEAUX, JOURS } from './auth/Bienvenue'
@@ -23,7 +23,7 @@ export default function Parametres() {
               ['compte', 'Mon compte'],
               ['organisation', 'Organisation'],
               ['reglages', 'Seuils et objectifs'],
-              ['webhooks', 'Journal Shopify'],
+              ['webhooks', 'Webhooks'],
             ]}
           />
         }
@@ -383,50 +383,54 @@ function JournalWebhooks() {
   const { donnees, erreur, recharger } = useDonnees<WebhookRecu[]>('/shopify/journal')
   if (!donnees) return erreur ? <MessageErreur texte={erreur} /> : <Chargement />
   return (
-    <Card className="flex flex-col gap-3 p-5">
-      <CardHead
-        title="Webhooks reçus de Shopify"
-        sub="Les 50 derniers. Un webhook reçu deux fois n’est traité qu’une fois : le renvoi est compté en doublon ignoré."
-        right={
-          <Button size="sm" onClick={recharger}>
-            Actualiser
-          </Button>
-        }
-      />
-      {donnees.length === 0 ? (
-        <p className="py-4 text-[13px] text-muted">
+    <Card className="overflow-hidden">
+      <div className="px-5 py-4">
+        <CardHead
+          title="Journal des webhooks"
+          sub="Derniers appels reçus de Shopify"
+          right={
+            <span className="flex items-center gap-2">
+              <Button size="sm" onClick={recharger}>
+                Actualiser
+              </Button>
+              <Webhook size={16} className="text-muted" />
+            </span>
+          }
+        />
+      </div>
+      {donnees.length === 0 && (
+        <p className="border-t border-line px-5 py-4 text-[13px] text-muted">
           Rien reçu pour l’instant. Connecte une boutique dans Boutiques.
         </p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-[13px]">
-            <thead className="text-left text-[11.5px] text-muted">
-              <tr>
-                <th className="py-1.5 pr-3 font-medium">Reçu le</th>
-                <th className="py-1.5 pr-3 font-medium">Boutique</th>
-                <th className="py-1.5 pr-3 font-medium">Événement</th>
-                <th className="py-1.5 pr-3 font-medium">Traitement</th>
-                <th className="py-1.5 text-right font-medium">Doublons ignorés</th>
-              </tr>
-            </thead>
-            <tbody>
-              {donnees.map((w) => (
-                <tr key={w.id} className="border-t border-line">
-                  <td className="py-2 pr-3 text-muted">
-                    {new Date(w.recu_le).toLocaleString('fr-FR')}
-                  </td>
-                  <td className="py-2 pr-3">{w.boutique}</td>
-                  <td className="py-2 pr-3">{SUJETS[w.sujet] ?? w.sujet}</td>
-                  <td className={w.traite_le ? 'py-2 pr-3 text-pos' : 'py-2 pr-3 text-muted'}>
-                    {w.traite_le ? 'Traité' : 'En file'}
-                  </td>
-                  <td className="py-2 text-right">{w.doublons}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
       )}
+      {donnees.map((w) => (
+        <div
+          key={w.id}
+          className="grid items-center gap-3 border-t border-line px-5 py-2.5 font-mono text-[12px]"
+          style={{ gridTemplateColumns: '70px 1fr 1.4fr 80px 70px' }}
+          title={SUJETS[w.sujet] ?? w.sujet}
+        >
+          <span className="text-muted">{hm(Date.parse(w.recu_le))}</span>
+          <span>shopify/{w.sujet}</span>
+          <span className="truncate text-muted">
+            {w.boutique} · {new Date(w.recu_le).toLocaleDateString('fr-FR')}
+          </span>
+          <span
+            className={cx(
+              'font-semibold',
+              w.doublons > 0
+                ? 'text-amber-600 dark:text-amber-300'
+                : 'text-emerald-600 dark:text-emerald-300',
+            )}
+          >
+            {w.doublons > 0 ? `200 dup ×${w.doublons}` : '200 OK'}
+          </span>
+          <span className="text-muted">{w.traite_le ? 'traité' : 'en file'}</span>
+        </div>
+      ))}
+      <p className="border-t border-line px-5 py-3 text-xs text-muted">
+        « dup » = webhook reçu deux fois par Shopify, ignoré grâce au dédoublonnage.
+      </p>
     </Card>
   )
 }

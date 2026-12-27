@@ -35,6 +35,12 @@ def score_client(h: Historique) -> int | None:
     return (200 * h.livrees + tranchees) // (2 * tranchees)  # arrondi, la moitié vers le haut
 
 
+def risque_client(h: Historique) -> int | None:
+    """Colonne « Risque » de l'écran Clients : l'envers du score (100 = jamais livré)."""
+    score = score_client(h)
+    return None if score is None else 100 - score
+
+
 def segments(h: Historique, en_liste_noire: bool) -> list[str]:
     """Étiquettes de l'écran Clients : fidele, a_surveiller, bloque."""
     etiquettes: list[str] = []

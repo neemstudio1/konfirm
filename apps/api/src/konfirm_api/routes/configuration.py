@@ -8,12 +8,14 @@ from typing import Annotated, Any, Literal, LiteralString
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from konfirm_chiffres.commandes import STATUTS_CONFIRMES, taux_confirmation, taux_livraison
 from konfirm_chiffres.couts import Agence, CoutMarche, couts_pays
 from konfirm_db.droits import Droit
 from psycopg import sql
 from pydantic import BaseModel, Field
 
 from konfirm_api.erreurs import traduire_erreurs_bd
+from konfirm_api.routes.commandes import PAYS_COMMANDE
 from konfirm_api.securite import Connexion, Membre, bd, exige_droit, journaliser
 
 routeur = APIRouter()
@@ -130,6 +132,23 @@ async def marches(membre: Voir, cx: Bd, actifs: bool = False) -> list[dict[str, 
         " where m.organisation_id = %s and (m.actif or not %s) order by r.ordre",
         (membre.organisation_id, actifs),
     )
+
+
+@routeur.get("/marches/activite")
+async def activite_marches(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
+    """Colonnes « Cmd » et « Confirmation » de l'écran Marchés, hors commandes de test."""
+    curseur = await cx.execute(
+        f"select {PAYS_COMMANDE} as code, count(*)::int as commandes,"  # noqa: S608 (texte fixe)
+        " count(*) filter (where c.statut::text = any(%s))::int as confirmees"
+        " from commandes c join boutiques b on b.id = c.boutique_id"
+        " where b.organisation_id = %s and not c.en_test group by 1",
+        (sorted(STATUTS_CONFIRMES), membre.organisation_id),
+    )
+    return [
+        {**r, "taux_confirmation": taux_confirmation(r["commandes"], r["confirmees"])}
+        for r in await curseur.fetchall()
+        if r["code"] is not None
+    ]
 
 
 class NouveauMarche(BaseModel):
@@ -387,6 +406,28 @@ async def boutiques(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
 
 Domaine = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*\.myshopify\.com$", max_length=120)]
 CodePays = Annotated[str, Field(pattern="^[A-Z]{2}$")]
+
+
+@routeur.get("/boutiques/activite")
+async def activite_boutiques(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
+    """Chiffres des cartes de l'écran Boutiques, hors commandes de test."""
+    curseur = await cx.execute(
+        "select c.boutique_id, count(*)::int as commandes,"
+        " count(*) filter (where c.statut::text = any(%s))::int as confirmees,"
+        " count(*) filter (where c.statut = 'livree')::int as livrees,"
+        " max(c.recue_le) as derniere"
+        " from commandes c join boutiques b on b.id = c.boutique_id"
+        " where b.organisation_id = %s and not c.en_test group by c.boutique_id",
+        (sorted(STATUTS_CONFIRMES), membre.organisation_id),
+    )
+    return [
+        {
+            **r,
+            "taux_confirmation": taux_confirmation(r["commandes"], r["confirmees"]),
+            "taux_livraison": taux_livraison(r["confirmees"], r["livrees"]),
+        }
+        for r in await curseur.fetchall()
+    ]
 
 
 class ChampsBoutique(BaseModel):

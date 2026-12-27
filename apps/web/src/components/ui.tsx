@@ -1,5 +1,4 @@
 // Composants de base, portés de prototype/source/src/components/ui.tsx.
-// « Pill » n'est pas porté : c'est une pastille générique, interdite par la DA.
 import { clsx } from 'clsx'
 import { X } from 'lucide-react'
 import type React from 'react'
@@ -104,6 +103,26 @@ export function StatusBadge({ s, className }: { s: Statut; className?: string })
       )}
     >
       {STATUTS[s].label}
+    </span>
+  )
+}
+// Étiquette d'état (statut, segment, rôle), au dessin du prototype. Jamais pour un filtre : les
+// filtres utilisent .ktag ou un Select (CLAUDE.md, section 4).
+export function Etiquette({
+  children,
+  className,
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <span
+      className={cx(
+        'inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold',
+        className,
+      )}
+    >
+      {children}
     </span>
   )
 }

@@ -1,6 +1,6 @@
 // Équipe (portage de prototype/source/src/pages/Team.tsx) : membres, rôles, invitations,
 // journal des actions. Les droits sont vérifiés par l'API ; l'écran cache ce qui est interdit.
-import { Mail, Plus, RotateCcw, X } from 'lucide-react'
+import { Plus, RotateCcw, X } from 'lucide-react'
 import { useState } from 'react'
 import {
   Avatar,
@@ -11,11 +11,13 @@ import {
   Input,
   Modal,
   PageHeader,
+  Etiquette,
   Select,
   cx,
 } from '../components/ui'
 import { Chargement, MessageErreur, useDonnees, useEnvoi } from '../lib/donnees'
 import { NOMS_ROLES, useSession, type Role } from '../lib/session'
+import { useToast } from '../lib/toast'
 
 type Membre = {
   id: string
@@ -82,6 +84,7 @@ export default function Equipe() {
   const journal = useDonnees<Ligne[]>(peut('audit.voir') ? '/journal' : null)
   const { envoyer, erreur } = useEnvoi()
   const [ouvert, setOuvert] = useState(false)
+  const toast = useToast()
 
   const changer = async (m: Membre, corps: { role?: Role; actif?: boolean }) => {
     if (await envoyer(`/equipe/${m.id}`, { methode: 'PATCH', corps })) {
@@ -90,8 +93,10 @@ export default function Equipe() {
     }
   }
   const surInvitation = async (i: InvitationEnAttente, action: 'renvoyer' | 'annuler') => {
-    if (await envoyer(`/invitations/${i.id}/${action}`, { methode: 'POST' }))
+    if (await envoyer(`/invitations/${i.id}/${action}`, { methode: 'POST' })) {
+      toast(action === 'renvoyer' ? 'Invitation renvoyée' : 'Invitation annulée')
       invitations.recharger()
+    }
   }
 
   return (
@@ -142,9 +147,18 @@ export default function Equipe() {
                   ).map((r) => [r, NOMS_ROLES[r]])}
                 />
               ) : (
-                <span className="w-36 font-medium">{NOMS_ROLES[m.role]}</span>
+                <Etiquette className="bg-surface2">{NOMS_ROLES[m.role]}</Etiquette>
               )}
-              <span className="w-24 text-muted">{m.actif ? 'Actif' : 'Retiré'}</span>
+              <span className="w-48 text-muted">Périmètre : toute l’organisation</span>
+              <Etiquette
+                className={
+                  m.actif
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-slate-500/10 text-muted'
+                }
+              >
+                {m.actif ? 'Actif' : 'Retiré'}
+              </Etiquette>
               {modifiable && (
                 <Button
                   size="sm"
@@ -157,57 +171,59 @@ export default function Equipe() {
             </div>
           )
         })}
+        {invitations.donnees?.map((i) => {
+          const expiree = new Date(i.expire_le) < new Date()
+          return (
+            <div
+              key={i.id}
+              className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3.5 text-[13px]"
+            >
+              <Avatar ini={i.email.slice(0, 2).toUpperCase()} />
+              <div className="flex min-w-[200px] flex-1 flex-col">
+                <b>{i.email.split('@')[0]}</b>
+                <span className="text-xs text-muted">{i.email}</span>
+              </div>
+              <Etiquette className="bg-surface2">{NOMS_ROLES[i.role]}</Etiquette>
+              <span className="w-48 text-muted">
+                {expiree ? 'Lien expiré' : `Lien valable jusqu’au ${date(i.expire_le)}`}
+              </span>
+              <Etiquette
+                className={
+                  expiree
+                    ? 'bg-red-500/10 text-red-700 dark:text-red-300'
+                    : 'bg-slate-500/10 text-muted'
+                }
+              >
+                {expiree ? 'Invitation expirée' : 'Invitation envoyée'}
+              </Etiquette>
+              <Button size="sm" onClick={() => void surInvitation(i, 'renvoyer')}>
+                <RotateCcw size={13} />
+                Renvoyer
+              </Button>
+              {!expiree && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`Annuler l’invitation de ${i.email}`}
+                  onClick={() => void surInvitation(i, 'annuler')}
+                >
+                  <X size={14} />
+                </Button>
+              )}
+            </div>
+          )
+        })}
       </Card>
 
-      {gerer && (
-        <Card className="flex flex-col gap-3 p-5">
-          <CardHead
-            title="Invitations en attente"
-            sub="Le lien marche une fois, pendant 7 jours."
-          />
-          {invitations.donnees?.length === 0 && <Empty text="Aucune invitation en attente." />}
-          {invitations.donnees?.map((i) => {
-            const expiree = new Date(i.expire_le) < new Date()
-            return (
-              <div
-                key={i.id}
-                className="flex flex-wrap items-center gap-3 border-t border-line pt-3 text-[13px]"
-              >
-                <Mail size={16} className="text-muted" />
-                <b className="min-w-[200px] flex-1">{i.email}</b>
-                <span className="w-32">{NOMS_ROLES[i.role]}</span>
-                <span className={cx('w-40', expiree ? 'text-neg' : 'text-muted')}>
-                  {expiree ? 'Lien expiré' : `Valable jusqu’au ${date(i.expire_le)}`}
-                </span>
-                <Button size="sm" onClick={() => void surInvitation(i, 'renvoyer')}>
-                  <RotateCcw size={13} />
-                  Renvoyer
-                </Button>
-                {!expiree && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Annuler l’invitation de ${i.email}`}
-                    onClick={() => void surInvitation(i, 'annuler')}
-                  >
-                    <X size={14} />
-                  </Button>
-                )}
-              </div>
-            )
-          })}
-        </Card>
-      )}
-
       <Card className="flex flex-col gap-3 p-5">
-        <CardHead title="Ce que chaque rôle peut faire" />
+        <CardHead title="Permissions par rôle" />
         <div className="overflow-x-auto">
           <div className="min-w-[760px]">
             <div
               className="grid gap-3 border-b border-line py-2"
               style={{ gridTemplateColumns: '2.4fr repeat(6, 1fr)' }}
             >
-              <span className="th">Droit</span>
+              <span className="th">Permission</span>
               {COLONNES.map((r) => (
                 <span key={r} className="th text-center">
                   {NOMS_ROLES[r]}
@@ -226,10 +242,10 @@ export default function Equipe() {
                     key={r}
                     className={cx(
                       'text-center font-bold',
-                      roles.includes(r) ? 'text-pos' : 'text-muted',
+                      roles.includes(r) ? 'text-emerald-600 dark:text-emerald-300' : 'text-muted',
                     )}
                   >
-                    {roles.includes(r) ? 'Oui' : '—'}
+                    {roles.includes(r) ? '✓' : '—'}
                   </span>
                 ))}
               </div>

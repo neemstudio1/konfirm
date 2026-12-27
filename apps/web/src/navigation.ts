@@ -250,7 +250,7 @@ export const ROUTES: { path: string; titre: string; module: string }[] = [
   { path: '/stock/reappro', titre: 'Planificateur de réappro', module: 'M9' },
   { path: '/transitaires', titre: 'Transitaires', module: 'M2' },
   { path: '/boutiques', titre: 'Boutiques', module: 'M2' },
-  { path: '/marches', titre: 'Marchés et coûts', module: 'M2' },
+  { path: '/marches', titre: 'Marchés', module: 'M2' },
   { path: '/equipe', titre: 'Équipe', module: 'M1' },
   { path: '/parametres', titre: 'Paramètres', module: 'M1' },
   { path: '/integrations', titre: 'Intégrations', module: 'M2' },

@@ -1,5 +1,5 @@
 import pytest
-from konfirm_chiffres.clients import Historique, score_client, segments
+from konfirm_chiffres.clients import Historique, risque_client, score_client, segments
 
 
 def test_score_sans_commande_tranchee() -> None:
@@ -37,3 +37,8 @@ def test_segments() -> None:
     assert segments(Historique(3, 2, 1, 0), en_liste_noire=False) == ["a_surveiller"]
     assert segments(Historique(1, 0, 0, 1), en_liste_noire=True) == ["a_surveiller", "bloque"]
     assert segments(Historique(1, 1, 0, 0), en_liste_noire=False) == []
+
+
+def test_risque_est_l_envers_du_score() -> None:
+    assert risque_client(Historique(4, 3, 1, 0)) == 25
+    assert risque_client(Historique(2, 0, 0, 0)) is None

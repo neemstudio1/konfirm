@@ -19,6 +19,14 @@ routeur = APIRouter()
 
 Bd = Annotated[Connexion, Depends(bd)]
 
+# Pays d'une commande `c` : celui de son agence, sinon le marché unique de sa boutique.
+PAYS_COMMANDE = (
+    "coalesce((select m.code from agences a join marches m on m.id = a.marche_id"
+    " where a.id = c.agence_id),"
+    " (select min(m.code) from boutique_marches bm join marches m on m.id = bm.marche_id"
+    " where bm.boutique_id = c.boutique_id having count(*) = 1))"
+)
+
 
 @routeur.get("/commandes/recentes")
 async def commandes_recentes(
@@ -27,15 +35,10 @@ async def commandes_recentes(
     limite: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[dict[str, Any]]:
     curseur = await cx.execute(
-        "select c.id, c.numero, c.statut::text as statut, c.motif, c.montant, c.unites,"
+        "select c.id, c.numero, c.statut::text as statut, c.motif, c.montant, c.unites,"  # noqa: S608 (texte fixe)
         " c.ville, c.recue_le, b.nom as boutique, p.nom as produit, p.a_completer,"
         " cl.nom as client, cl.telephone is not null as telephone_valide,"
-        # Pays : celui de l'agence, sinon le marché unique de la boutique.
-        " coalesce((select m.code from agences a join marches m on m.id = a.marche_id"
-        "           where a.id = c.agence_id),"
-        "          (select min(m.code) from boutique_marches bm"
-        "           join marches m on m.id = bm.marche_id"
-        "           where bm.boutique_id = c.boutique_id having count(*) = 1)) as pays"
+        f" {PAYS_COMMANDE} as pays"
         " from commandes c join boutiques b on b.id = c.boutique_id"
         " join produits p on p.id = c.produit_id join clients cl on cl.id = c.client_id"
         " where b.organisation_id = %s order by c.recue_le desc limit %s",
