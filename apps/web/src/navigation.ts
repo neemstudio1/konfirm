@@ -235,7 +235,7 @@ export const ROUTES: { path: string; titre: string; module: string }[] = [
   { path: '/a-traiter', titre: 'À traiter', module: 'M3' },
   { path: '/clients', titre: 'Clients', module: 'M3' },
   { path: '/conversations', titre: 'Conversations', module: 'M4' },
-  { path: '/whatsapp', titre: 'WhatsApp', module: 'M4' },
+  { path: '/whatsapp', titre: 'Connexion WhatsApp', module: 'M4' },
   { path: '/whatsapp/copilote', titre: 'Copilote du matin', module: 'M13' },
   { path: '/agent', titre: 'Agent IA', module: 'M5' },
   { path: '/livraisons', titre: 'Livraisons', module: 'M7' },

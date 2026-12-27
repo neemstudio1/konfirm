@@ -165,6 +165,29 @@ REPONSES['/commandes/42'] = {
   notes: [],
   autres_commandes: [],
 }
+REPONSES['/whatsapp/numeros'] = {
+  numeros: [
+    {
+      id: 'n1',
+      boutique_id: 'b1',
+      boutique: 'Kola',
+      libelle: 'Kola · Côte d’Ivoire',
+      numero: '+2250700000099',
+      mode: 'qr',
+      statut: 'deconnecte',
+      plafond_jour: 300,
+      delai_min_s: 45,
+      delai_max_s: 120,
+      sante: 100,
+      connecte_le: null,
+      envoyes_aujourdhui: 0,
+    },
+  ],
+  boutiques: [
+    { id: 'b1', nom: 'Kola', connectes: 0 },
+    { id: 'b2', nom: 'Lumio', connectes: 0 },
+  ],
+}
 const fausseApi: Api = async <T,>(chemin: string) => (REPONSES[chemin] ?? []) as T
 
 function contexte(p: Partial<ContexteSession> = {}): ContexteSession {
@@ -306,6 +329,26 @@ describe('commandes', () => {
     ouvrir('/commandes/42')
     expect(await screen.findByRole('heading', { name: 'Commande #1042' })).toBeTruthy()
     expect(screen.getByText('Commande reçue · Shopify (Kola)')).toBeTruthy()
+  })
+})
+
+describe('whatsapp', () => {
+  test('les numéros, leur état, et la connexion par QR commence par la boutique', async () => {
+    ouvrir('/whatsapp')
+    expect(await screen.findByText('Kola · Côte d’Ivoire')).toBeTruthy()
+    expect(screen.getByText('Déconnecté')).toBeTruthy()
+    expect(screen.getByText(/Kola, Lumio : leurs commandes attendent/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Connecter un numéro/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Scanner un QR code/ }))
+    expect(screen.getByLabelText('Boutique')).toBeTruthy()
+    expect(screen.getByPlaceholderText('+225 07 00 00 00 00')).toBeTruthy()
+  })
+
+  test('sans le droit de modifier, ni connexion ni déconnexion', async () => {
+    ouvrir('/whatsapp', { droits: ['configuration.voir'] })
+    expect(await screen.findByText('Kola · Côte d’Ivoire')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Connecter un numéro/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Reconnecter/ })).toBeNull()
   })
 })
 

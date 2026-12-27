@@ -42,6 +42,26 @@ services:
       - ./packages/db/src:/app/packages/db/src
       - ./packages/integrations/src:/app/packages/integrations/src
 
+  # WhatsApp par QR code (WAHA, moteur GOWS). Jamais exposé sur Internet : port ouvert sur ce PC
+  # seulement, clé d'API obligatoire (WAHA_API_KEY du .env, transmise seule, pas tout le .env).
+  # Les sessions restent dans le volume : pas de nouveau scan après un redémarrage. Ses webhooks
+  # arrivent à l'API par l'adresse interne http://api:8000, sans tunnel.
+  waha:
+    image: devlikeapro/waha:gows-2026.11.1
+    ports: ["127.0.0.1:${PORT_WAHA:-3000}:3000"]
+    environment:
+      WAHA_API_KEY: ${WAHA_API_KEY:-}
+      WHATSAPP_DEFAULT_ENGINE: GOWS
+      WAHA_LOCAL_STORE_BASE_DIR: /app/.sessions
+      WHATSAPP_RESTART_ALL_SESSIONS: "True"
+      WAHA_BASE_URL: http://waha:3000
+      WAHA_DASHBOARD_ENABLED: "False"
+      WHATSAPP_SWAGGER_ENABLED: "False"
+      WAHA_PRINT_QR: "False"
+      TZ: UTC
+    volumes: [waha-sessions:/app/.sessions]
+    restart: unless-stopped
+
   # Adresse publique temporaire (change à chaque démarrage) :
   #   docker compose --profile tunnel up
   tunnel:
@@ -71,3 +91,6 @@ services:
       test: pg_isready -U postgres -h 127.0.0.1
       interval: 1s
       retries: 60
+
+volumes:
+  waha-sessions:

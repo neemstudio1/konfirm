@@ -5,12 +5,17 @@ from typing import Any
 
 import procrastinate
 from konfirm_api.config import lire_config
-from konfirm_api.file import IMPORTER_HISTORIQUE, INGERER_COMMANDE, creer_file
+from konfirm_api.file import (
+    IMPORTER_HISTORIQUE,
+    INGERER_COMMANDE,
+    RECEVOIR_WHATSAPP,
+    creer_file,
+)
 from konfirm_api.surveillance import demarrer_sentry
 from konfirm_integrations.chiffrement import Coffre
 from konfirm_integrations.shopify.oauth import Appli
 
-from konfirm_workers import historique, ingestion
+from konfirm_workers import historique, ingestion, whatsapp
 
 config = lire_config()
 if config.database_url is None:
@@ -55,6 +60,26 @@ def _appli_et_coffre() -> tuple[Appli, Coffre]:
         config.autorisations_shopify(),
     )
     return appli, Coffre(config.cle_chiffrement_jetons.get_secret_value())
+
+
+# Message WhatsApp reçu ou changement d'état d'un numéro. Erreur passagère : 5 essais. Expéditeur
+# caché (@lid) encore inconnu de WAHA : le message attend, nouvel essai à 5, 10, 20… min (6 fois).
+ESSAIS_LID = 6
+
+
+@app.task(
+    name=RECEVOIR_WHATSAPP,
+    retry=procrastinate.RetryStrategy(max_attempts=5, exponential_wait=5),
+)
+async def recevoir_whatsapp(
+    evenement: dict[str, Any], tentative: int = 0, fichier: str | None = None
+) -> str:
+    bilan = await whatsapp.recevoir_depuis_file(URL_BD, config, evenement, tentative, fichier)
+    if bilan.resultat == "en_attente" and tentative < ESSAIS_LID:
+        await recevoir_whatsapp.configure(schedule_in={"seconds": 300 * 2**tentative}).defer_async(
+            evenement=evenement, tentative=tentative + 1, fichier=bilan.fichier
+        )
+    return bilan.resultat
 
 
 # Une coupure (worker relancé, base injoignable) : la tâche est rejouée et repart du curseur.

@@ -1,0 +1,318 @@
+"""J08 : réception WhatsApp (WAHA) — d'un webhook signé à un message rangé, sans doublon.
+
+- Message : dédoublonné par waha:<session>:<id du message> ; le fichier (vocal, photo) est
+  téléchargé tout de suite, car WAHA ne le garde que 180 s ; puis le client est retrouvé :
+  1. expéditeur @c.us : par son téléphone ;
+  2. expéditeur @lid : par wa_lid ;
+  3. sinon : WAHA traduit le @lid (champ pn), on cherche par téléphone et on retient wa_lid ;
+  4. pn inconnu : aucun client créé, le message attend (nouvel essai plus tard) et une alerte
+     est levée. Un @lid n'est jamais pris pour un numéro de téléphone.
+  Le message rejoint la conversation du client sur ce numéro, rattachée à sa commande en cours.
+- Changement d'état de session : WORKING = connecté ; FAILED ou STOPPED = déconnecté (alerte si
+  le numéro était connecté) ; PASSKEY_REQUIRED est compté dans le journal d'audit.
+
+Les alertes sont écrites dans journal_audit (acteur « systeme ») ; la cloche les lira (J29).
+Jamais de téléphone complet ni de contenu de message dans les journaux.
+"""
+
+import json
+import logging
+import mimetypes
+import re
+from dataclasses import dataclass
+from typing import Any, Protocol
+from uuid import UUID
+
+import httpx
+import psycopg
+from konfirm_api.config import Config
+from konfirm_integrations.stockage import EchecStockage, Stockage
+from konfirm_integrations.telephone import masquer
+from konfirm_integrations.whatsapp import ChangementStatut, MessageRecu, Refus, lire_evenement
+from konfirm_integrations.whatsapp.evenements import (
+    EtatSession,
+    est_discussion_privee,
+    est_lid,
+    telephone_de,
+)
+from konfirm_integrations.whatsapp.waha import EchecWaha, Fichier, Waha
+from psycopg.rows import DictRow, dict_row
+
+journal = logging.getLogger("konfirm.whatsapp")
+
+Connexion = psycopg.AsyncConnection[DictRow]
+
+# Statuts d'une commande encore en cours (ni livrée, ni perdue) : la conversation s'y rattache.
+STATUTS_EN_COURS = (
+    "nouvelle",
+    "contactee",
+    "discussion",
+    "a_traiter",
+    "confirmee",
+    "reportee",
+    "liste_attente",
+    "injoignable",
+    "envoyee",
+    "en_livraison",
+)
+
+
+class Fournisseur(Protocol):
+    async def statut(self, session: str) -> EtatSession | None: ...
+    async def telephone_du_lid(self, session: str, lid: str) -> str | None: ...
+    async def telecharger(self, url: str) -> Fichier: ...
+    async def deconnecter(self, session: str) -> None: ...
+
+
+class Depot(Protocol):
+    async def deposer(self, chemin: str, contenu: bytes, type_mime: str) -> str: ...
+
+
+@dataclass(frozen=True)
+class Bilan:
+    resultat: str  # message, doublon, en_attente, statut, ignore
+    fichier: str | None = None  # chemin du fichier déjà déposé, à garder pour un nouvel essai
+
+
+async def recevoir_depuis_file(
+    url_bd: str, config: Config, evenement: dict[str, Any], tentative: int, fichier: str | None
+) -> Bilan:
+    async with (
+        httpx.AsyncClient() as http,
+        await psycopg.AsyncConnection.connect(url_bd, autocommit=True, row_factory=dict_row) as cx,
+    ):
+        waha = (
+            Waha(http, config.waha_url, config.waha_api_key.get_secret_value())
+            if config.waha_api_key is not None
+            else None
+        )
+        depot = (
+            Stockage(http, config.supabase_url, config.supabase_service_role_key.get_secret_value())
+            if config.supabase_url and config.supabase_service_role_key is not None
+            else None
+        )
+        return await recevoir(cx, waha, depot, evenement, tentative, fichier)
+
+
+async def recevoir(
+    cx: Connexion,
+    waha: Fournisseur | None,
+    depot: Depot | None,
+    donnees: dict[str, Any],
+    tentative: int = 0,
+    fichier: str | None = None,
+) -> Bilan:
+    try:
+        evenement = lire_evenement(donnees)
+    except Refus:
+        return Bilan("ignore")
+    numero = await (
+        await cx.execute(
+            "select n.id, n.boutique_id, n.numero, n.statut, n.session_waha, b.organisation_id"
+            " from numeros_whatsapp n join boutiques b on b.id = n.boutique_id"
+            " where n.session_waha = %s",
+            (evenement.session,),
+        )
+    ).fetchone()
+    if numero is None:
+        journal.warning("événement WAHA pour une session inconnue : ignoré")
+        return Bilan("ignore")
+    match evenement.contenu:
+        case ChangementStatut() as changement:
+            await _changer_statut(cx, waha, numero, changement)
+            return Bilan("statut")
+        case MessageRecu() as message:
+            return await _ranger(cx, waha, depot, numero, message, tentative, fichier)
+        case _:
+            return Bilan("ignore")
+
+
+async def alerter(
+    cx: Connexion, numero: dict[str, Any], action: str, details: dict[str, Any] | None = None
+) -> None:
+    """Une alerte pour la cloche (J29) : journal d'audit, acteur système."""
+    await cx.execute(
+        "insert into journal_audit (organisation_id, acteur, action, objet_type, objet_id, apres)"
+        " values (%s, 'systeme', %s, 'numero_whatsapp', %s, %s)",
+        (numero["organisation_id"], action, numero["id"], json.dumps(details or {})),
+    )
+    journal.warning("alerte %s pour le numéro %s", action, masquer(numero["numero"]))
+
+
+# --- État de la session -----------------------------------------------------------------------
+
+
+async def _changer_statut(
+    cx: Connexion, waha: Fournisseur | None, numero: dict[str, Any], changement: ChangementStatut
+) -> None:
+    couper = False
+    async with cx.transaction():
+        match changement.statut:
+            case "WORKING":
+                telephone = telephone_de(changement.moi)
+                if telephone is not None and telephone != numero["numero"]:
+                    await cx.execute(
+                        "update numeros_whatsapp set statut = 'deconnecte' where id = %s",
+                        (numero["id"],),
+                    )
+                    await alerter(cx, numero, "whatsapp_mauvais_numero")
+                    couper = True
+                else:
+                    await cx.execute(
+                        "update numeros_whatsapp set connecte_le = now(),"
+                        " statut = case when statut = 'pause' then 'pause' else 'connecte' end"
+                        " where id = %s",
+                        (numero["id"],),
+                    )
+            case "FAILED" | "STOPPED":
+                if numero["statut"] in ("connecte", "pause"):
+                    await alerter(cx, numero, "whatsapp_deconnecte", {"etat": changement.statut})
+                await cx.execute(
+                    "update numeros_whatsapp set statut = 'deconnecte' where id = %s",
+                    (numero["id"],),
+                )
+            case "PASSKEY_REQUIRED" | "PASSKEY_CONFIRMATION_REQUIRED":
+                # À signer sur web.whatsapp.com : on compte les connexions qui bloquent ici.
+                await alerter(cx, numero, "whatsapp_passkey", {"etat": changement.statut})
+            case _:
+                pass
+    if couper and waha is not None:
+        try:
+            await waha.deconnecter(numero["session_waha"])
+        except EchecWaha as e:
+            journal.error("session du mauvais numéro non coupée : %s", e)
+
+
+# --- Message reçu -----------------------------------------------------------------------------
+
+
+def _nom_de_fichier(message: MessageRecu, type_mime: str) -> str:
+    base = re.sub(r"[^A-Za-z0-9_-]", "_", message.id)[:120]
+    extension = {"audio/ogg": ".ogg"}.get(type_mime) or mimetypes.guess_extension(type_mime) or ""
+    return f"{base}{extension}"
+
+
+async def _deposer_fichier(
+    waha: Fournisseur | None, depot: Depot | None, numero: dict[str, Any], message: MessageRecu
+) -> str | None:
+    if message.media_url is None or waha is None or depot is None:
+        return None
+    try:
+        recu = await waha.telecharger(message.media_url)
+        chemin = (
+            f"{numero['boutique_id']}/{numero['id']}/{_nom_de_fichier(message, recu.type_mime)}"
+        )
+        return await depot.deposer(chemin, recu.contenu, recu.type_mime)
+    except (EchecWaha, EchecStockage) as e:
+        journal.warning("fichier reçu non gardé : %s", e)
+        return None
+
+
+async def _client(
+    cx: Connexion, waha: Fournisseur | None, numero: dict[str, Any], adresse: str
+) -> UUID | None:
+    lid = adresse if est_lid(adresse) else None
+    telephone = telephone_de(adresse)
+    if lid is not None:
+        ligne = await (
+            await cx.execute(
+                "select id from clients where boutique_id = %s and wa_lid = %s",
+                (numero["boutique_id"], lid),
+            )
+        ).fetchone()
+        if ligne is not None:
+            return UUID(str(ligne["id"]))
+        if waha is not None:
+            try:
+                telephone = await waha.telephone_du_lid(numero["session_waha"], lid)
+            except EchecWaha as e:
+                journal.warning("identifiant caché non traduit : %s", e)
+    if telephone is None:
+        return None
+    async with cx.transaction():
+        await cx.execute(
+            "insert into clients (boutique_id, telephone) values (%s, %s)"
+            " on conflict (boutique_id, telephone) do nothing",
+            (numero["boutique_id"], telephone),
+        )
+        ligne = await (
+            await cx.execute(
+                "select id, wa_lid from clients where boutique_id = %s and telephone = %s",
+                (numero["boutique_id"], telephone),
+            )
+        ).fetchone()
+        if ligne is None:  # impossible : la ligne vient d'être créée ou existait
+            return None
+        if lid is not None and ligne["wa_lid"] is None:
+            await cx.execute("update clients set wa_lid = %s where id = %s", (lid, ligne["id"]))
+    return UUID(str(ligne["id"]))
+
+
+async def _ranger(
+    cx: Connexion,
+    waha: Fournisseur | None,
+    depot: Depot | None,
+    numero: dict[str, Any],
+    message: MessageRecu,
+    tentative: int,
+    fichier: str | None,
+) -> Bilan:
+    if not est_discussion_privee(message.de):
+        return Bilan("ignore")  # groupe, chaîne, diffusion, statut : pas un client
+    cle = f"waha:{numero['session_waha']}:{message.id}"
+    deja = await (
+        await cx.execute("select 1 from messages where cle_idempotence = %s", (cle,))
+    ).fetchone()
+    if deja is not None:
+        return Bilan("doublon")
+    if fichier is None:
+        fichier = await _deposer_fichier(waha, depot, numero, message)
+
+    client = await _client(cx, waha, numero, message.de)
+    if client is None:
+        if tentative == 0:
+            await alerter(cx, numero, "whatsapp_lid_inconnu")
+        return Bilan("en_attente", fichier)
+
+    async with cx.transaction():
+        commande = await (
+            await cx.execute(
+                "select id from commandes where client_id = %s"
+                " and statut = any(%s::statut_commande[]) order by recue_le desc limit 1",
+                (client, list(STATUTS_EN_COURS)),
+            )
+        ).fetchone()
+        conversation = await (
+            await cx.execute(
+                "insert into conversations (client_id, numero_id, commande_id, non_lu,"
+                " dernier_message_le) values (%s, %s, %s, true, %s)"
+                " on conflict (client_id, numero_id) do update set non_lu = true,"
+                "  dernier_message_le = greatest(conversations.dernier_message_le,"
+                "   excluded.dernier_message_le),"
+                "  commande_id = coalesce(excluded.commande_id, conversations.commande_id)"
+                " returning id",
+                (client, numero["id"], commande["id"] if commande else None, message.recu_le),
+            )
+        ).fetchone()
+        if conversation is None:  # impossible : insert … returning renvoie toujours une ligne
+            raise LookupError("conversation non créée")
+        contenu = fichier if message.type in ("vocal", "media") else message.texte
+        ajoute = await (
+            await cx.execute(
+                "insert into messages (conversation_id, auteur, type, contenu, latitude,"
+                " longitude, ref_externe, cle_idempotence, cree_le)"
+                " values (%s, 'client', %s, %s, %s, %s, %s, %s, %s)"
+                " on conflict (cle_idempotence) do nothing returning id",
+                (
+                    conversation["id"],
+                    message.type,
+                    contenu,
+                    message.latitude,
+                    message.longitude,
+                    message.id,
+                    cle,
+                    message.recu_le,
+                ),
+            )
+        ).fetchone()
+    return Bilan("message" if ajoute is not None else "doublon")

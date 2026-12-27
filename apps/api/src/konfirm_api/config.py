@@ -29,8 +29,16 @@ class Config(BaseSettings):
     # À passer à true seulement quand Shopify a accordé read_all_orders à l'app (Dev Dashboard,
     # Access requests) et que la version de l'app le déclare : sinon la connexion échoue.
     shopify_toutes_commandes: bool = False
+    # WAHA (WhatsApp par QR code), dans le même Docker : adresse interne, clé d'API et clé HMAC
+    # des webhooks. Ses webhooks arrivent par l'adresse interne de l'API, sans tunnel.
+    waha_url: str = "http://waha:3000"
+    waha_api_key: SecretStr | None = None
+    waha_hmac_key: SecretStr | None = None
+    url_interne_api: str = "http://api:8000"
+    # Dépôt des fichiers reçus (vocaux, photos) dans Supabase Storage : worker seul.
+    supabase_service_role_key: SecretStr | None = None
 
-    @field_validator("url_publique_api", "url_web", "supabase_url")
+    @field_validator("url_publique_api", "url_web", "supabase_url", "waha_url", "url_interne_api")
     @classmethod
     def _sans_barre_finale(cls, valeur: str | None) -> str | None:
         if valeur is None:
