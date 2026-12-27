@@ -25,6 +25,7 @@ import Equipe from './pages/Equipe'
 import Introuvable from './pages/Introuvable'
 import PagePrevue from './pages/PagePrevue'
 import Parametres from './pages/Parametres'
+import WhatsApp from './pages/WhatsApp'
 
 // Écrans déjà construits ; les autres routes affichent « bientôt ».
 const ECRANS: Record<string, () => React.ReactElement> = {
@@ -40,6 +41,7 @@ const ECRANS: Record<string, () => React.ReactElement> = {
   '/commandes': () => <Commandes />,
   '/commandes/:id': FicheCommande,
   '/a-traiter': () => <Commandes preset="a_traiter" />,
+  '/whatsapp': WhatsApp,
 }
 
 // Toute page de l'application exige une session et une organisation.

@@ -114,7 +114,7 @@ Ordre chronologique. Ces décisions sont **acquises** : ne les remets pas en cau
 | 20 déc. | Paiement des abonnements par **Chariow** (au lieu de Stripe, CinetPay ou FedaPay) | Choix du dev associé |
 | 20 déc. | **Pas d'app Shopify publique** (M15 supprimé) : une simple connexion de la boutique (OAuth) remplace le webhook manuel. Pas de formulaire COD Konfirm ni de Shopify Billing. Stock mis à jour sur la boutique par l'API. Commandes incomplètes et événements vers Meta passent en phase 2 | Choix du dev associé : moins de travail, pas de relecture App Store |
 | 22 déc. | Connexion avec **Google** en plus de l'e-mail + mot de passe | Inscription plus rapide ; l'e-mail reste pour ceux qui n'ont pas de compte Google (confirmatrices, livreurs) |
-| 27 déc. | **Pas de Wasender** pour le moment : on ne l'utilise pas | Choix du dev associé |
+| 27 déc. | **Pas de Wasender** : le QR code passe par **WAHA**, hébergé par nous dans Docker (moteur GOWS) | Le coût ne dépend plus du nombre de numéros connectés |
 | En attente | Organisation agences / livreurs maison par pays | Idriss doit la préciser : **ne pas coder M7 avant** |
 
 ---
@@ -309,7 +309,7 @@ Référence : le prototype publié, et `prototype/source/src/index.css`, `tailwi
 | Base et connexion | Supabase : Postgres + RLS, Auth, Storage, Realtime. Deux projets : test et prod |
 | E-mails | Brevo : API pour Python (`konfirm_api.emails.envoyer_email`, seul point d'envoi), SMTP pour Supabase Auth |
 | IA | API Anthropic (Claude) : modèle rapide pour classer, modèle plus fort pour Kolis |
-| WhatsApp | adaptateur `cloud` (API Meta) ; pas de Wasender (décision du 27 déc.) |
+| WhatsApp | adaptateur `qr` (WAHA, dans Docker, décision du 27 déc.) puis adaptateur `cloud` (API Meta) |
 | Paiement | Chariow pour les abonnements |
 | Exécution et livraison | Docker : `docker compose up` en local, images `prod` pour la mise en ligne |
 | Qualité | En local : ruff, mypy, pytest, ESLint, Prettier, tsc, Vitest, gitleaks. Sentry, Codex |
@@ -534,7 +534,7 @@ Les modules s'enchaînent dans cet ordre. Chacun se termine par son critère « 
 ### M4 · WhatsApp : numéros et conversations (8 j)
 **Étapes**
 1. Interface `WhatsAppAdapter` (`envoyer`, `recevoir`, `statut`, `sante`) avec deux implémentations :
-   - `qr` : session persistante dans le worker, état chiffré en base, reconnexion automatique ;
+   - `qr` : WAHA garde la session (volume Docker), Konfirm ne stocke que son nom ; reconnexion automatique ;
    - `cloud` : API Meta, webhooks.
 2. Choix du numéro selon la boutique et le pays (`numeros_whatsapp.boutiques`, `.marches`).
 3. File d'envoi :

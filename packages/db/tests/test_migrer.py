@@ -17,6 +17,7 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
         "0008_historique_clients.sql",
         "0009_pays_du_monde.sql",
         "0010_suivi_commandes.sql",
+        "0011_whatsapp.sql",
     ]
     assert migrer(url_bd) == []
     with psycopg.connect(url_bd) as cx:
@@ -40,6 +41,7 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
         "clients",
         "commandes",
         "comptes_tresorerie",
+        "conversations",
         "couts_marche",
         "historique_commandes_jour",
         "historique_statuts",
@@ -50,8 +52,10 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
         "liste_noire",
         "marches",
         "membres",
+        "messages",
         "niches",
         "notes_commande",
+        "numeros_whatsapp",
         "objectifs",
         "organisations",
         "produits",

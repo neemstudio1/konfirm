@@ -248,9 +248,10 @@ TABLES: dict[str, dict] = {
             ("villes", "text[]", "= {}"),
             ("sans_whatsapp", "boolean", "= false"),
             ("stop", "boolean", "= false · a écrit STOP"),
+            ("wa_lid", "text?", "· identifiant caché WhatsApp (@lid), J08"),
             ("cree_le", "timestamptz", "= maintenant"),
         ],
-        "contraintes": ["unique (boutique_id, telephone)"],
+        "contraintes": ["unique (boutique_id, telephone)", "unique (boutique_id, wa_lid) · J08"],
     },
     "commandes": {
         "colonnes": [
@@ -386,6 +387,62 @@ TABLES: dict[str, dict] = {
         ],
         "contraintes": ["écrite par le service de changement de statut, jamais à la main", "jamais modifiée ni supprimée"],
     },
+    # ---- J08 ----
+    "numeros_whatsapp": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("boutique_id", "uuid", "{FK} · une seule boutique"),
+            ("libelle", "text", ""),
+            ("numero", "text", "· E.164"),
+            ("mode", "mode_whatsapp", "= 'qr' · seul qr en V1"),
+            ("statut", "text", "= 'en_attente'"),
+            ("plafond_jour", "int", "= 300 · PDF règle 2 (maximum)"),
+            ("delai_min_s", "int", "= 45 · PDF règle 11"),
+            ("delai_max_s", "int", "= 120 · PDF règle 11"),
+            ("montee_en_charge_jour", "int", "= 1 · palier par jour, règle 5"),
+            ("sante", "smallint", "= 100"),
+            ("session_waha", "text?", "{unique} · tiré par la base"),
+            ("ref_cloud", "text?", "· V2 (API Meta), vide en V1"),
+            ("connecte_le", "timestamptz?", ""),
+        ],
+        "contraintes": [
+            "unique (boutique_id, numero)",
+            "statut : connecte, deconnecte, en_attente, pause",
+        ],
+    },
+    "conversations": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("client_id", "uuid", "{FK}"),
+            ("numero_id", "uuid", "{FK}"),
+            ("commande_id", "uuid?", "{FK} · commande en cours"),
+            ("reprise_en_main", "boolean", "= false"),
+            ("non_lu", "boolean", "= false"),
+            ("dernier_message_le", "timestamptz?", ""),
+        ],
+        "contraintes": ["unique (client_id, numero_id)"],
+    },
+    "messages": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("conversation_id", "uuid", "{FK}"),
+            ("auteur", "auteur_message", ""),
+            ("type", "text", "= 'texte'"),
+            ("contenu", "text?", "· vocal, média : chemin du fichier"),
+            ("boutons", "text[]?", ""),
+            ("transcription", "text?", ""),
+            ("latitude", "numeric(9,6)?", ""),
+            ("longitude", "numeric(9,6)?", ""),
+            ("statut_envoi", "text?", ""),
+            ("ref_externe", "text?", "· id du message chez WAHA"),
+            ("cle_idempotence", "text?", "{unique}"),
+            ("cree_le", "timestamptz", "= maintenant"),
+        ],
+        "contraintes": [
+            "type : texte, bouton, vocal, media, position, modele",
+            "statut_envoi : en_file, envoye, lu, echec",
+        ],
+    },
 }
 
 ENUMS = {
@@ -399,6 +456,8 @@ ENUMS = {
     "etat_import": "en_attente, en_cours, fini, erreur",
     "origine_commande": "shopify, manuelle",
     "auteur_statut": "humain, agent, livreur, import",
+    "mode_whatsapp": "qr, cloud",
+    "auteur_message": "client, agent, humain, systeme",
 }
 
 # Liens : (de, vers, carte côté « de », carte côté « vers », nom, genre).
@@ -437,6 +496,11 @@ LIENS = {
     "membres_notes": ("membres", "notes_commande", "0..1", "0..*", "écrit", "simple"),
     "commandes_historique": ("commandes", "historique_statuts", "1", "1..*", "", "compo"),
     "membres_historique": ("membres", "historique_statuts", "0..1", "0..*", "change", "simple"),
+    "boutiques_numeros": ("boutiques", "numeros_whatsapp", "1", "0..*", "répond pour", "compo"),
+    "clients_conversations": ("clients", "conversations", "1", "0..*", "", "simple"),
+    "numeros_conversations": ("numeros_whatsapp", "conversations", "1", "0..*", "par", "simple"),
+    "commandes_conversations": ("commandes", "conversations", "0..1", "0..*", "en cours", "simple"),
+    "conversations_messages": ("conversations", "messages", "1", "0..*", "", "compo"),
 }
 
 # Tables d'association rattachées à un lien (trait pointillé).

@@ -129,11 +129,53 @@ VUES["j07"] = {
     ],
 }
 
+VUES["j08"] = {
+    "fichier": "konfirm-j08-tables.png",
+    "titre": "J08 · WhatsApp par QR code (WAHA) : numéros, conversations, messages (diagramme de classes)",
+    "sous_titre": "Validé le 27 décembre 2026 · les tables grises étaient déjà validées",
+    "taille": (2700, 2120),
+    "tables": {
+        "organisations": {"xy": (60, 130), **VALIDEE, "stereotype": "déjà validée (J03)", "colonnes": ["id", "nom"]},
+        "boutiques": {"xy": (60, 520), **VALIDEE, "stereotype": "déjà validée (J05)", "colonnes": ["id", "organisation_id", "nom"]},
+        "numeros_whatsapp": {"xy": (760, 130)},
+        "clients": {
+            "xy": (1560, 130),
+            "stereotype": "entity · J05 · mise à jour aujourd'hui : wa_lid",
+            "colonnes": ["id", "boutique_id", "telephone", "nom", "stop", "wa_lid"],
+        },
+        "conversations": {"xy": (1560, 560)},
+        "messages": {"xy": (1560, 1000)},
+        "commandes": {"xy": (2200, 560), **VALIDEE, "stereotype": "déjà validée (J05)", "colonnes": ["id", "boutique_id", "client_id", "statut"]},
+    },
+    "liens": [
+        ("org_boutiques", "b", "h", {"x": 160}),
+        ("boutiques_numeros", "d", "g", {"y": 560}),
+        ("clients_conversations", "b", "h", {"x": 1660}),
+        ("numeros_conversations", "d", "g", {"fd": 0.8, "via": 1400, "fv": 0.3}),
+        ("commandes_conversations", "g", "d", {"y": 640}),
+        ("conversations_messages", "b", "h", {"x": 1660}),
+    ],
+    "enums": ["mode_whatsapp", "auteur_message"],
+    "legende": (60, 1420),
+    "regles": [
+        "Un numéro appartient à une seule boutique (boutique_id) ; une boutique a 0 à plusieurs numéros. L'organisation se retrouve par la boutique : pas d'organisation_id, pas de table numéro – marchés.",
+        "Une conversation relie un client et un numéro de la même boutique (vérifié par un déclencheur, comme commande et client).",
+        "Pas d'organisation_id dans conversations ni messages ; ils la retrouvent par le numéro et la conversation (RLS par le parent).",
+        "wa_lid unique par boutique, car un client appartient à une boutique.",
+        "Défauts d'envoi repris du PDF anti-blocage : 300 messages par jour au maximum, 45 à 120 s entre deux nouvelles conversations, 1 palier par jour.",
+        "Une seule conversation par client et par numéro (règle 10 : un client reste sur le même numéro).",
+        "WAHA garde lui-même la session (volume Docker) : Konfirm ne stocke que son nom, session_waha.",
+        "Message reçu : dédoublonné par cle_idempotence = waha:<session>:<id du message>.",
+        "Un @lid n'est jamais pris pour un téléphone : recherche par telephone (@c.us) ou wa_lid (@lid), puis par WAHA ; inconnu : aucun client créé, message en attente.",
+        "Vocal : téléchargé dès la réception (WAHA ne le garde que 180 s) ; contenu = chemin du fichier.",
+    ],
+}
+
 VUES["base"] = {
     "fichier": "konfirm-base-complete.png",
     "titre": "Base complète (diagramme de classes)",
-    "sous_titre": "J03 à J07 validées · 27 décembre 2026",
-    "taille": (4100, 3020),
+    "sous_titre": "J03 à J08 validées · 27 décembre 2026",
+    "taille": (4600, 3120),
     "tables": {
         "organisations": {"xy": (60, 470)},
         "boutiques": {"xy": (500, 400), "stereotype": "entity · J05 · boutique Shopify"},
@@ -163,6 +205,9 @@ VUES["base"] = {
         "signalements_liste_noire": {"xy": (1060, 2760)},
         "historique_statuts": {"xy": (1800, 1340), "stereotype": "entity · J07"},
         "notes_commande": {"xy": (2420, 1340), "stereotype": "entity · J07"},
+        "numeros_whatsapp": {"xy": (3300, 160), "stereotype": "entity · J08"},
+        "conversations": {"xy": (3300, 940), "stereotype": "entity · J08"},
+        "messages": {"xy": (3980, 940), "stereotype": "entity · J08"},
     },
     "liens": [
         ("org_boutiques", "d", "g", {"fd": 0.3}),
@@ -198,8 +243,13 @@ VUES["base"] = {
         ("commandes_notes", "b", "h", {"fd": 0.85, "fv": 0.2}),
         ("membres_notes", "b", "h", {"fd": 0.1, "fv": 0.85}),
         ("membres_historique", "b", "b", {"fd": 0.3, "via": 1690, "fv": 0.5}),
+        ("boutiques_numeros", "h", "h", {"fd": 0.8, "fv": 0.3, "via": 110}),
+        ("numeros_conversations", "b", "h", {"x": 3560}),
+        ("commandes_conversations", "d", "h", {"fd": 0.4, "fv": 0.2}),
+        ("clients_conversations", "d", "g", {"y": 975}),
+        ("conversations_messages", "d", "g", {"y": 1000}),
     ],
-    "legende": (3000, 130),
+    "legende": (3520, 2330),
     "regles": [
         "Pas d'organisation_id en double : une table qui retrouve l'organisation par son parent n'en a pas.",
         "RLS : par organisation_id, ou par le parent (marché, boutique, commande).",
@@ -208,5 +258,6 @@ VUES["base"] = {
         "marches.code : un pays du référentiel mondial technique.marches_reference (242 pays).",
         "Liste noire : par numéro, pour toute l'organisation ; le score du client se calcule, il n'est pas stocké.",
         "Commande : jamais supprimée ; chaque changement de statut écrit historique_statuts (qui, quand, motif).",
+        "WhatsApp (J08) : un numéro appartient à une seule boutique ; une conversation par client et par numéro ; les messages suivent leur conversation.",
     ],
 }

@@ -281,8 +281,10 @@ create table clients (                                    -- clients d'une bouti
   villes text[] not null default '{}',
   sans_whatsapp boolean not null default false,
   stop boolean not null default false,                     -- a écrit STOP
+  wa_lid text,                                             -- identifiant caché WhatsApp (@lid), J08
   cree_le timestamptz not null default now(),
-  unique (boutique_id, telephone)                          -- score : calculé (packages/chiffres), jamais stocké
+  unique (boutique_id, telephone),                         -- score : calculé (packages/chiffres), jamais stocké
+  unique (boutique_id, wa_lid)
 );
 create table liste_noire (                                 -- un numéro pour toute l'organisation (J06)
   id uuid primary key default gen_random_uuid(),
@@ -398,47 +400,44 @@ create table liste_attente (
 -- =====================================================================
 -- 5. WHATSAPP, AGENT ET RELANCES (11)
 -- =====================================================================
-create table numeros_whatsapp (
+create table numeros_whatsapp (                          -- J08 : un numéro appartient à une boutique
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
+  boutique_id uuid not null references boutiques(id) on delete cascade,
   libelle text not null,
-  numero text not null,
+  numero text not null,                                    -- E.164
   mode mode_whatsapp not null default 'qr',
   statut text not null default 'en_attente',               -- connecte | deconnecte | en_attente | pause
-  boutiques uuid[] not null default '{}',
-  marches text[] not null default '{}',
-  plafond_jour int not null default 250,
-  delai_min_s int not null default 20, delai_max_s int not null default 90,
-  montee_en_charge_jour int not null default 1,
+  plafond_jour int not null default 300,                   -- PDF anti-blocage, règle 2 (maximum)
+  delai_min_s int not null default 45, delai_max_s int not null default 120,  -- règle 11
+  montee_en_charge_jour int not null default 1,            -- règle 5 : un palier par jour
   sante smallint not null default 100,
-  session_chiffree bytea,                                  -- mode qr
-  ref_cloud text,                                          -- phone_number_id (mode cloud)
+  session_waha text unique,                                -- nom de la session WAHA (mode qr)
+  ref_cloud text,                                          -- phone_number_id (mode cloud, V2)
   connecte_le timestamptz,
-  unique (organisation_id, numero)
+  unique (boutique_id, numero)
 );
-create table conversations (
+create table conversations (                             -- J08 : organisation retrouvée par le numéro
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
   client_id uuid not null references clients(id),
   numero_id uuid not null references numeros_whatsapp(id),
-  commande_id uuid references commandes(id),
+  commande_id uuid references commandes(id),               -- commande en cours
   reprise_en_main boolean not null default false,
   non_lu boolean not null default false,
-  dernier_message_le timestamptz
+  dernier_message_le timestamptz,
+  unique (client_id, numero_id)                            -- un client reste sur le même numéro
 );
-create table messages (
+create table messages (                                  -- J08 : organisation retrouvée par la conversation
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
   conversation_id uuid not null references conversations(id) on delete cascade,
   auteur auteur_message not null,
-  type text not null default 'texte',                      -- texte | bouton | vocal | position | modele
-  contenu text,
+  type text not null default 'texte',                      -- texte | bouton | vocal | media | position | modele
+  contenu text,                                            -- vocal ou média : chemin du fichier stocké
   boutons text[],
   transcription text,
   latitude numeric(9,6), longitude numeric(9,6),
   statut_envoi text,                                       -- en_file | envoye | lu | echec
-  ref_externe text,
-  cle_idempotence text unique,
+  ref_externe text,                                        -- id du message chez WAHA
+  cle_idempotence text unique,                             -- reçu : waha:<session>:<id du message>
   cree_le timestamptz not null default now()
 );
 create table file_envoi (
