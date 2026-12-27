@@ -23,6 +23,7 @@ class Env:
     def __init__(self, api: TestClient, faux: FauxShopify) -> None:
         self.api, self.faux = api, faux
         self.deposees: list[tuple[str, dict[str, Any]]] = []
+        self.imports: list[str] = []  # tâches importer_historique déposées
         self.panne_file = False
 
     def bd(self) -> psycopg.Connection[dict[str, Any]]:
@@ -45,7 +46,10 @@ def env(api: TestClient) -> Env:
     async def mettre(tache: str, arguments: dict[str, Any]) -> None:
         if e.panne_file:
             raise RuntimeError("file en panne")
-        e.deposees.append((tache, arguments))
+        if tache == "importer_historique":
+            e.imports.append(arguments["import_id"])
+        else:
+            e.deposees.append((tache, arguments))
 
     app = api.app  # type: ignore[attr-defined]
     app.dependency_overrides[shopify.appli_shopify] = lambda: Appli("id-client", SECRET)
@@ -281,3 +285,63 @@ def test_webhooks_de_confidentialite_acceptes_et_journalises(env: Env, proprio: 
 def test_webhook_boutique_inconnue_ignore(env: Env) -> None:
     assert envoyer(env, "orders/create", commande_shopify(), "w1").status_code == 200
     assert env.deposees == []
+
+
+# --- Import de l'historique (J06) -------------------------------------------------------------
+
+
+def test_premiere_connexion_lance_l_import_60_jours(env: Env, proprio: Any) -> None:
+    boutique_id = connecter(env, proprio)
+    imports = env.lignes("select * from imports_shopify")
+    assert len(imports) == 1 and env.imports == [str(imports[0]["id"])]
+    assert imports[0]["etat"] == "en_attente"
+    assert (imports[0]["au"] - imports[0]["du"]).days == 59  # 60 jours jusqu'à la veille
+    vue = proprio.get("/shopify/historique").json()
+    assert vue == [
+        {
+            "boutique_id": boutique_id,
+            "limite_60_jours": True,
+            "id": str(imports[0]["id"]),
+            "du": str(imports[0]["du"]),
+            "au": str(imports[0]["au"]),
+            "etat": "en_attente",
+            "lignes": 0,
+            "total": None,
+            "erreur": None,
+            "maj_le": vue[0]["maj_le"],
+        }
+    ]
+    # Reconnexion pendant l'import : pas de second import.
+    connecter(env, proprio)
+    assert len(env.lignes("select id from imports_shopify")) == 1
+
+
+def test_relancer_l_import(env: Env, proprio: Any, personne: Any) -> None:
+    boutique_id = connecter(env, proprio)
+    adresse = f"/shopify/boutiques/{boutique_id}/historique"
+    assert proprio.post(adresse, {}).status_code == 409  # déjà en attente
+    with env.bd() as cx:
+        cx.execute("update imports_shopify set etat = 'erreur', curseur = '50', lignes = 50")
+    reponse = proprio.post(adresse, {})
+    assert reponse.status_code == 202, reponse.text
+    # l'import en erreur repart de son curseur : pas de nouvel import
+    imports = env.lignes("select id, etat::text, curseur from imports_shopify")
+    assert imports == [{"id": imports[0]["id"], "etat": "en_attente", "curseur": "50"}]
+    assert env.imports[-1] == str(imports[0]["id"])
+    with env.bd() as cx:
+        cx.execute("update imports_shopify set etat = 'fini'")
+    assert proprio.post(adresse, {}).status_code == 202  # import complet, nouveau
+    assert len(env.lignes("select id from imports_shopify")) == 2
+    # une confirmatrice ne relance rien ; une autre organisation non plus
+    confirmatrice = personne("c@kola.ci")
+    with env.bd() as cx:
+        cx.execute(
+            "insert into membres (organisation_id, utilisateur_id, role)"
+            " values (%s, %s, 'confirmatrice')",
+            (proprio.organisation, confirmatrice.uid),
+        )
+    confirmatrice.organisation = proprio.organisation
+    assert confirmatrice.post(adresse, {}).status_code == 403
+    autre = personne("x@autre.ci")
+    autre.creer_organisation("Autre")
+    assert autre.post(adresse, {}).status_code == 404

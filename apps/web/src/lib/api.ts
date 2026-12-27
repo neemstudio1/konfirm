@@ -13,7 +13,7 @@ export class ErreurApi extends Error {
   }
 }
 
-export type Methode = 'GET' | 'POST' | 'PATCH' | 'PUT'
+export type Methode = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 export type Options = { methode?: Methode; corps?: unknown; params?: Record<string, string> }
 export type Api = <T>(chemin: string, options?: Options) => Promise<T>
 

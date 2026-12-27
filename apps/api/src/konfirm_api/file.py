@@ -10,6 +10,7 @@ import psycopg
 
 # Noms des tâches : ceux enregistrés par le worker (konfirm_workers.app).
 INGERER_COMMANDE = "ingerer_commande"
+IMPORTER_HISTORIQUE = "importer_historique"
 
 
 async def choisir_schema(connexion: psycopg.AsyncConnection[Any]) -> None:

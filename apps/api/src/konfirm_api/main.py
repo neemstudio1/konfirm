@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from konfirm_api import routes_publiques
 from konfirm_api.config import lire_config
 from konfirm_api.file import creer_file
-from konfirm_api.routes import commandes, comptes, configuration, shopify
+from konfirm_api.routes import clients, commandes, comptes, configuration, shopify
 from konfirm_api.securite import creer_pool, utilisateur_courant
 from konfirm_api.surveillance import demarrer_sentry
 from konfirm_api.version import VERSION
@@ -58,6 +58,7 @@ def creer_app(url_bd: str | None) -> FastAPI:
     protege.include_router(configuration.routeur, prefix="/config")
     protege.include_router(shopify.routeur)
     protege.include_router(commandes.routeur)
+    protege.include_router(clients.routeur)
 
     app.include_router(routes_publiques.routeur)
     app.include_router(protege)

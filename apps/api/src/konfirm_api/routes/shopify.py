@@ -24,6 +24,8 @@ from fastapi.responses import RedirectResponse
 from konfirm_db.droits import Droit
 from konfirm_integrations.chiffrement import CleInvalide, Coffre
 from konfirm_integrations.shopify import admin, oauth
+from konfirm_integrations.shopify.historique import AUTORISATION_TOUT
+from konfirm_integrations.shopify.imports import ImportDejaEnCours, planifier
 from konfirm_integrations.shopify.jetons import enregistrer_jetons
 from konfirm_integrations.shopify.securite import (
     Refus,
@@ -38,8 +40,8 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, Field
 
 from konfirm_api.config import lire_config
-from konfirm_api.file import INGERER_COMMANDE
-from konfirm_api.securite import Connexion, Membre, exige_droit, pool_bd
+from konfirm_api.file import IMPORTER_HISTORIQUE, INGERER_COMMANDE
+from konfirm_api.securite import Connexion, Membre, bd, exige_droit, pool_bd
 
 journal = logging.getLogger("konfirm.shopify")
 
@@ -65,7 +67,11 @@ def appli_shopify() -> oauth.Appli:
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "SHOPIFY_CLIENT_ID et SHOPIFY_CLIENT_SECRET ne sont pas réglés",
         )
-    return oauth.Appli(config.shopify_client_id, config.shopify_client_secret.get_secret_value())
+    return oauth.Appli(
+        config.shopify_client_id,
+        config.shopify_client_secret.get_secret_value(),
+        config.autorisations_shopify(),
+    )
 
 
 def coffre() -> Coffre:
@@ -145,7 +151,12 @@ def initiales(nom: str) -> str:
 
 @routeur_public.get(CHEMIN_RETOUR)
 async def retour(
-    request: Request, appli: AppliD, le_coffre: CoffreD, http: HttpD, pool: PoolD
+    request: Request,
+    appli: AppliD,
+    le_coffre: CoffreD,
+    http: HttpD,
+    pool: PoolD,
+    mettre_en_file: Annotated[Deposer, Depends(deposer)],
 ) -> Response:
     parametres = dict(request.query_params)
     # 1. Signature HMAC de Shopify ; 2. state ; 3. domaine. Rien n'est enregistré avant.
@@ -215,6 +226,16 @@ async def retour(
                 json.dumps({"domaine_shopify": domaine, "autorisations": jetons.autorisations}),
             ),
         )
+
+    # Historique : toute la période autorisée à la première connexion ; après l'ajout de
+    # read_all_orders, seulement les mois manquants. Mis en file après l'enregistrement.
+    try:
+        async with pool.connection() as cx, cx.transaction():
+            import_id = await planifier(cx, boutique_id)
+    except ImportDejaEnCours:
+        import_id = None
+    if import_id is not None:
+        await mettre_en_file(IMPORTER_HISTORIQUE, {"import_id": str(import_id)})
 
     try:
         bilan = await admin.installer_webhooks(
@@ -315,3 +336,54 @@ async def webhook(
             if sujet not in SUJETS_CONFIDENTIALITE:
                 journal.info("webhook %s non attendu : journalisé", sujet)
     return Response(status_code=status.HTTP_200_OK)
+
+
+# --- Import de l'historique (J06) -------------------------------------------------------------
+
+
+@routeur.get("/shopify/historique")
+async def etat_historique(
+    membre: Annotated[Membre, Depends(exige_droit(Droit.CONFIGURATION_VOIR))],
+    cx: Annotated[Connexion, Depends(bd)],
+) -> list[dict[str, Any]]:
+    """Dernier import de chaque boutique, pour la barre de progression de l'écran Boutiques."""
+    curseur = await cx.execute(
+        "select b.id as boutique_id, %s <> all(b.autorisations) as limite_60_jours,"
+        " i.id, i.du, i.au, i.etat::text as etat, i.lignes, i.total, i.erreur, i.maj_le"
+        " from boutiques b left join lateral (select * from imports_shopify i"
+        "   where i.boutique_id = b.id order by i.cree_le desc limit 1) i on true"
+        " where b.organisation_id = %s",
+        (AUTORISATION_TOUT, membre.organisation_id),
+    )
+    return await curseur.fetchall()
+
+
+@routeur.post("/shopify/boutiques/{boutique_id}/historique", status_code=status.HTTP_202_ACCEPTED)
+async def relancer_historique(
+    boutique_id: UUID,
+    membre: Annotated[Membre, Depends(exige_droit(Droit.CONFIGURATION_MODIFIER))],
+    cx: Annotated[Connexion, Depends(bd)],
+    mettre_en_file: Annotated[Deposer, Depends(deposer)],
+) -> dict[str, Any]:
+    """« Relancer » : reprend un import en erreur, sinon réimporte toute la période."""
+    boutique = await (
+        await cx.execute(
+            "select etat from boutiques where id = %s and organisation_id = %s",
+            (boutique_id, membre.organisation_id),
+        )
+    ).fetchone()
+    if boutique is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Boutique introuvable")
+    if boutique["etat"] != "connectee":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Connecte d’abord la boutique à Shopify")
+    try:
+        async with cx.transaction():
+            import_id = await planifier(cx, boutique_id, relance=True)
+    except ImportDejaEnCours:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Un import est déjà en cours") from None
+    if import_id is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Rien à importer pour cette boutique")
+    # La transaction de la requête se valide juste après : si le worker passe avant, il ne voit
+    # pas encore l'import et la tâche est rejouée quelques secondes plus tard.
+    await mettre_en_file(IMPORTER_HISTORIQUE, {"import_id": str(import_id)})
+    return {"id": str(import_id)}
