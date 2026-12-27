@@ -4,7 +4,6 @@ import { X } from 'lucide-react'
 import type React from 'react'
 import { useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
-import { MARCHES, type CodeMarche } from '../lib/marches'
 import { STATUTS, type Statut } from '../lib/statuts'
 
 export const cx = clsx
@@ -126,13 +125,14 @@ export function Etiquette({
     </span>
   )
 }
-export function CountryTag({ c, full }: { c: CodeMarche; full?: boolean }) {
+// Code du pays, et son nom si on le donne (les pays viennent du référentiel mondial, en base).
+export function CountryTag({ c, nom }: { c: string; nom?: string }) {
   return (
     <span className="inline-flex items-center gap-2 whitespace-nowrap">
       <span className="inline-flex h-[22px] w-[30px] items-center justify-center rounded-md bg-brandsoft text-[11px] font-bold text-brandink">
         {c}
       </span>
-      {full && <span>{MARCHES[c]}</span>}
+      {nom && <span>{nom}</span>}
     </span>
   )
 }

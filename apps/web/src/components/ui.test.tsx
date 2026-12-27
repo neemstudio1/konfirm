@@ -53,7 +53,7 @@ describe('composants de base', () => {
   })
 
   test('CountryTag affiche le code et le nom du pays', () => {
-    render(<CountryTag c="CI" full />)
+    render(<CountryTag c="CI" nom="Côte d'Ivoire" />)
     expect(screen.getByText('CI')).toBeTruthy()
     expect(screen.getByText("Côte d'Ivoire")).toBeTruthy()
   })

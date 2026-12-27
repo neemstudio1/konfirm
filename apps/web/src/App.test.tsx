@@ -30,6 +30,35 @@ const REPONSES: Record<string, unknown> = {
     droits: TOUS,
   },
   '/config/reglages': { seuil_low: 15000, seuil_middle: 29900 },
+  '/config/pays': [
+    {
+      code: 'CI',
+      nom: "Côte d'Ivoire",
+      devise: 'XOF',
+      fuseau: 'Africa/Abidjan',
+      indicatif: '+225',
+      langue: 'fr',
+      deja_cree: true,
+    },
+    {
+      code: 'BJ',
+      nom: 'Bénin',
+      devise: 'XOF',
+      fuseau: 'Africa/Porto-Novo',
+      indicatif: '+229',
+      langue: 'fr',
+      deja_cree: false,
+    },
+    {
+      code: 'FR',
+      nom: 'France',
+      devise: 'EUR',
+      fuseau: 'Europe/Paris',
+      indicatif: '+33',
+      langue: 'fr',
+      deja_cree: false,
+    },
+  ],
   '/config/marches': [
     {
       id: 'm1',
@@ -211,6 +240,18 @@ describe('configuration', () => {
     ouvrir('/marches')
     await waitFor(() => expect(screen.getAllByText('Rapido Express').length).toBeGreaterThan(0))
     expect(screen.getAllByTitle('Tarif de Rapido Express')[0]?.textContent).toBe('2\u202f200')
+  })
+
+  test('marchés : seuls les pays choisis, et « Ajouter un marché » ouvre le monde', async () => {
+    ouvrir('/marches')
+    await waitFor(() => expect(screen.getByRole('switch', { name: /Activer Côte/ })).toBeTruthy())
+    expect(screen.queryByRole('switch', { name: /Activer Sénégal/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Ajouter un marché/ }))
+    fireEvent.change(await screen.findByLabelText('Chercher un pays'), {
+      target: { value: 'benin' },
+    })
+    expect(await screen.findByText('Bénin')).toBeTruthy()
+    expect(screen.queryByText('France')).toBeNull()
   })
 
   test('sans le droit de modifier, pas de bouton pour ajouter', async () => {

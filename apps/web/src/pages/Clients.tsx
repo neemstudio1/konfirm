@@ -20,7 +20,6 @@ import {
   initials,
 } from '../components/ui'
 import { Chargement, MessageErreur, francs, useDonnees, useEnvoi } from '../lib/donnees'
-import { MARCHES, type CodeMarche } from '../lib/marches'
 import { useSession } from '../lib/session'
 import type { Statut } from '../lib/statuts'
 import { useToast } from '../lib/toast'
@@ -31,7 +30,7 @@ type Client = {
   cle: string
   telephone: string | null
   nom: string | null
-  pays: CodeMarche | null
+  pays: string | null
   boutiques: string[]
   commandes: number
   livrees: number
@@ -86,6 +85,7 @@ export default function Clients() {
   if (seg !== 'all') params.segment = seg
   if (country !== 'all') params.pays = country
   const clients = useDonnees<Client[]>('/clients', params)
+  const marches = useDonnees<{ code: string; nom: string }[]>('/config/marches')
   const { envoyer, enCours, erreur } = useEnvoi()
   const bloquer = async (c: Client, on: boolean) => {
     if (!c.telephone) return
@@ -133,7 +133,7 @@ export default function Clients() {
           onChange={setCountry}
           options={[
             ['all', 'Tous les pays'],
-            ...Object.entries(MARCHES).map(([c, n]) => [c, n] as [string, string]),
+            ...(marches.donnees ?? []).map((m) => [m.code, m.nom] as [string, string]),
           ]}
         />
         {clients.donnees && <span className="text-[13px] text-muted">{shown.length} clients</span>}

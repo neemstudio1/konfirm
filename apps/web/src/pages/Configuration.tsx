@@ -13,6 +13,7 @@ import {
   Pencil,
   Plane,
   Plus,
+  Search,
   Settings2,
   Ship,
   ShoppingBag,
@@ -41,7 +42,6 @@ import {
 } from '../components/ui'
 import { Chargement, MessageErreur, francs, useDonnees, useEnvoi, versEntier } from '../lib/donnees'
 import { useSession } from '../lib/session'
-import type { CodeMarche } from '../lib/marches'
 import { useToast } from '../lib/toast'
 import { C, HeroKpis, Legend, Panel, TargetBar, nf } from '../components/viz'
 import { STATUTS, type Statut } from '../lib/statuts'
@@ -55,6 +55,7 @@ type Pays = {
   devise: string
   fuseau: string
   indicatif: string
+  langue: string
   deja_cree: boolean
 }
 type Marche = {
@@ -178,9 +179,9 @@ function Montant({
 }
 
 // --- Marchés ---------------------------------------------------------------------------
-// Portage de pages/Markets.tsx et de MarketCosts (components/catalog.tsx) : les 15 pays sont
-// toujours listés ; l'interrupteur « Actif » ajoute le pays aux marchés de l'organisation ou le
-// met en pause. Les coûts se saisissent directement dans le tableau du haut.
+// Portage de pages/Markets.tsx et de MarketCosts (components/catalog.tsx). Le tableau ne montre
+// que les marchés choisis : « Ajouter un marché » ouvre tous les pays du monde ; l'interrupteur
+// « Actif » met un marché en pause. Les coûts se saisissent directement dans le tableau du haut.
 
 type CoutSaisi = { id: string; marche_id: string; valide_depuis: string }
 type Activite = {
@@ -349,7 +350,7 @@ function MarketCosts({
                 style={{ gridTemplateColumns: COLS }}
               >
                 <span className="flex items-center gap-2 text-[13px]">
-                  <CountryTag c={m.code as CodeMarche} />
+                  <CountryTag c={m.code} />
                   {m.nom}
                   {ag && (
                     <span className="rounded-md bg-c1/10 px-1.5 py-0.5 text-[11px] font-semibold">
@@ -414,7 +415,6 @@ export function Marches() {
   const { peut } = useSession()
   const toast = useToast()
   const modifiable = peut('configuration.modifier')
-  const pays = useDonnees<Pays[]>('/config/pays')
   const marches = useDonnees<Marche[]>('/config/marches')
   const couts = useDonnees<CoutPays[]>('/config/couts-pays')
   const saisis = useDonnees<CoutSaisi[]>('/config/couts-marche')
@@ -425,19 +425,17 @@ export function Marches() {
   const reglages = useDonnees<Reglages>('/config/reglages')
   const { envoyer, erreur } = useEnvoi()
   const [edit, setEdit] = useState<Marche | null>(null)
+  const [ajout, setAjout] = useState(false)
   const tout = () => {
-    pays.recharger()
     marches.recharger()
     couts.recharger()
     saisis.recharger()
     reglages.recharger()
   }
-  const basculer = async (p: Pays, m: Marche | undefined, v: boolean) => {
-    const ok = m
-      ? await envoyer(`/config/marches/${m.id}`, { methode: 'PATCH', corps: { actif: v } })
-      : await envoyer('/config/marches', { methode: 'POST', corps: { code: p.code } })
-    if (!ok) return
-    toast(`${p.nom} : agent ${v ? 'activé' : 'en pause'}`)
+  const basculer = async (m: Marche, v: boolean) => {
+    if (!(await envoyer(`/config/marches/${m.id}`, { methode: 'PATCH', corps: { actif: v } })))
+      return
+    toast(`${m.nom} : agent ${v ? 'activé' : 'en pause'}`)
     tout()
   }
   const objectif = Number(reglages.donnees?.objectif_confirmation ?? 75)
@@ -447,8 +445,16 @@ export function Marches() {
       <PageHeader
         title="Marchés"
         sub="Fuseau, devise, langue de l’agent et cadence propre à chaque pays. Désactiver un marché met l’agent en pause pour ce pays."
+        right={
+          modifiable && (
+            <Button variant="primary" onClick={() => setAjout(true)}>
+              <Plus size={15} />
+              Ajouter un marché
+            </Button>
+          )
+        }
       />
-      <MessageErreur texte={erreur ?? marches.erreur ?? pays.erreur} />
+      <MessageErreur texte={erreur ?? marches.erreur} />
       <Panel
         title="Coûts logistiques par marché"
         sub="saisis une fois, utilisés partout"
@@ -492,25 +498,41 @@ export function Marches() {
                 </span>
               ))}
             </div>
-            {!pays.donnees && <Chargement />}
-            {pays.donnees?.map((p) => {
-              const m = marches.donnees?.find((x) => x.code === p.code)
-              const actif = !!m?.actif
-              const r = activite.donnees?.find((x) => x.code === p.code)
-              const bs = (boutiques.donnees ?? []).filter((b) => b.marches.includes(p.code))
+            {!marches.donnees && !marches.erreur && <Chargement />}
+            {marches.donnees?.length === 0 && (
+              <Empty
+                text={
+                  modifiable
+                    ? 'Aucun marché pour l’instant. Clique sur « Ajouter un marché » et choisis le pays où tu vends.'
+                    : 'Aucun marché pour l’instant.'
+                }
+              />
+            )}
+            {marches.donnees?.map((m) => {
+              const r = activite.donnees?.find((x) => x.code === m.code)
+              const bs = (boutiques.donnees ?? []).filter((b) => b.marches.includes(m.code))
               return (
                 <div
-                  key={p.code}
+                  key={m.id}
                   className={cx(
                     'grid items-center gap-3 border-b border-line px-5 py-2.5 text-[13px]',
-                    !actif && 'opacity-50',
+                    !m.actif && 'opacity-50',
                   )}
                   style={{ gridTemplateColumns: COLS }}
                 >
-                  <CountryTag c={p.code as CodeMarche} full />
-                  <span>{m?.fuseau ?? p.fuseau}</span>
-                  <span>{m?.devise ?? p.devise}</span>
-                  <span className="text-muted">{LANGUES[m?.langue ?? 'fr'] ?? m?.langue}</span>
+                  <CountryTag c={m.code} nom={m.nom} />
+                  <span className="truncate" title={m.fuseau}>
+                    {m.fuseau}
+                  </span>
+                  <span>
+                    {m.devise}
+                    {!FCFA.has(m.devise) && (
+                      <span className="block text-[11px] text-muted">
+                        1 {m.devise} = {m.taux_vers_xof} F
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-muted">{LANGUES[m.langue] ?? m.langue}</span>
                   <span className="text-xs text-muted">
                     {bs.map((b) => b.initiales || b.nom.slice(0, 2).toUpperCase()).join(' · ')}
                   </span>
@@ -529,18 +551,18 @@ export function Marches() {
                   )}
                   {modifiable ? (
                     <Toggle
-                      on={actif}
-                      onChange={(v) => void basculer(p, m, v)}
-                      label={`Activer ${p.nom}`}
+                      on={m.actif}
+                      onChange={(v) => void basculer(m, v)}
+                      label={`Activer ${m.nom}`}
                     />
                   ) : (
-                    <span>{actif ? 'Oui' : 'Non'}</span>
+                    <span>{m.actif ? 'Oui' : 'Non'}</span>
                   )}
-                  {modifiable && m ? (
+                  {modifiable ? (
                     <Button
                       size="sm"
                       variant="ghost"
-                      aria-label={`Régler ${p.nom}`}
+                      aria-label={`Régler ${m.nom}`}
                       onClick={() => setEdit(m)}
                     >
                       <Settings2 size={15} />
@@ -554,10 +576,175 @@ export function Marches() {
           </div>
         </div>
       </Card>
+      {ajout && <AjouterMarche onClose={() => setAjout(false)} onFait={tout} />}
       {edit && <ReglagesMarche marche={edit} onClose={() => setEdit(null)} onFait={tout} />}
     </>
   )
 }
+
+// Sans accents ni majuscules, pour chercher « benin » et trouver « Bénin ».
+const simple = (t: string) =>
+  t
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+
+// Taux fixes officiels vers le F CFA (parités garanties) ; les autres se saisissent.
+const TAUX_CONNUS: Record<string, string> = { EUR: '655.957', XOF: '1', XAF: '1' }
+
+// « Ajouter un marché » : n'importe quel pays du monde, cherché par son nom, son code ou son
+// indicatif. Devise, fuseau, indicatif et langue viennent du référentiel.
+function AjouterMarche({ onClose, onFait }: { onClose: () => void; onFait: () => void }) {
+  const pays = useDonnees<Pays[]>('/config/pays')
+  const { envoyer, enCours, erreur } = useEnvoi()
+  const toast = useToast()
+  const [q, setQ] = useState('')
+  const [choix, setChoix] = useState<Pays | null>(null)
+  const [langue, setLangue] = useState('fr')
+  const [taux, setTaux] = useState('')
+  const cherche = simple(q.trim())
+  const liste = (pays.donnees ?? []).filter(
+    (p) =>
+      !cherche ||
+      simple(p.nom).includes(cherche) ||
+      p.code.toLowerCase() === cherche ||
+      p.indicatif.replace('+', '').startsWith(cherche.replace('+', '')),
+  )
+  const choisir = (p: Pays) => {
+    setChoix(p)
+    setLangue(p.langue)
+    setTaux(TAUX_CONNUS[p.devise] ?? '')
+  }
+  const fcfa = choix ? FCFA.has(choix.devise) : true
+  const go = async () => {
+    if (!choix) return
+    const corps: Record<string, unknown> = { code: choix.code, langue }
+    if (!fcfa) corps.taux_vers_xof = nombre(taux)
+    if (await envoyer('/config/marches', { methode: 'POST', corps })) {
+      toast(`${choix.nom} ajouté à tes marchés`)
+      onFait()
+      onClose()
+    }
+  }
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      width="max-w-xl"
+      title={choix ? `Ajouter · ${choix.nom}` : 'Ajouter un marché'}
+      footer={
+        <>
+          {choix && <Button onClick={() => setChoix(null)}>Retour</Button>}
+          <span className="flex-1" />
+          <Button onClick={onClose}>Annuler</Button>
+          <Button
+            variant="primary"
+            disabled={!choix || enCours || (!fcfa && !(Number(nombre(taux)) > 0))}
+            onClick={() => void go()}
+          >
+            <Plus size={15} />
+            Ajouter
+          </Button>
+        </>
+      }
+    >
+      {!choix ? (
+        <div className="flex flex-col gap-3 text-[13px]">
+          <label className="flex h-10 items-center gap-2 rounded-[10px] border border-line bg-surface px-3 text-muted">
+            <Search size={15} />
+            <input
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Cherche un pays : Bénin, France, +229…"
+              aria-label="Chercher un pays"
+              className="flex-1 bg-transparent text-[13px] text-ink outline-none"
+            />
+          </label>
+          <MessageErreur texte={pays.erreur} />
+          {!pays.donnees && !pays.erreur && <Chargement />}
+          <div
+            role="listbox"
+            aria-label="Pays"
+            className="flex max-h-[360px] flex-col overflow-y-auto"
+          >
+            {liste.map((p) => (
+              <button
+                key={p.code}
+                type="button"
+                role="option"
+                aria-selected={false}
+                disabled={p.deja_cree}
+                onClick={() => choisir(p)}
+                className={cx(
+                  'grid grid-cols-[1fr_60px_60px] items-center gap-3 border-b border-line px-2 py-2 text-left last:border-0',
+                  p.deja_cree ? 'opacity-50' : 'hover:bg-surface2',
+                )}
+              >
+                <CountryTag c={p.code} nom={p.nom} />
+                <span className="text-muted">{p.devise}</span>
+                <span className="tnum text-right text-muted">
+                  {p.deja_cree ? 'déjà ajouté' : p.indicatif}
+                </span>
+              </button>
+            ))}
+            {pays.donnees && liste.length === 0 && (
+              <p className="py-4 text-center text-muted">Aucun pays ne correspond à « {q} ».</p>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 text-[13px]">
+          <label className="flex flex-col gap-1.5">
+            Devise
+            <Input value={choix.devise} disabled />
+          </label>
+          <label className="flex flex-col gap-1.5">
+            Indicatif
+            <Input value={choix.indicatif} disabled />
+          </label>
+          <label className="col-span-2 flex flex-col gap-1.5">
+            Fuseau
+            <Input value={choix.fuseau} disabled />
+            <span className="text-[11.5px] text-muted">
+              Modifiable ensuite dans les réglages du marché.
+            </span>
+          </label>
+          <label className="col-span-2 flex flex-col gap-1.5">
+            Langue principale de l’agent
+            <Select
+              label="Langue"
+              value={langue}
+              onChange={setLangue}
+              options={Object.entries(LANGUES)}
+            />
+          </label>
+          {!fcfa && (
+            <label className="col-span-2 flex flex-col gap-1.5">
+              Taux : 1 {choix.devise} vaut combien de F CFA ?
+              <Input
+                inputMode="decimal"
+                value={taux}
+                onChange={(e) => setTaux(e.target.value.replace(/[^\d.,]/g, ''))}
+                placeholder="ex. 60"
+              />
+              <span className="text-[11.5px] text-muted">
+                Taux fixe que tu saisis : il convertit les montants de ce pays en F CFA.
+              </span>
+            </label>
+          )}
+          <div className="col-span-2">
+            <MessageErreur texte={erreur} />
+          </div>
+        </div>
+      )}
+    </Modal>
+  )
+}
+
+// Fuseaux connus du navigateur, pour le réglage d'un marché.
+const FUSEAUX_MONDE: string[] =
+  typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
 
 function ReglagesMarche({
   marche,
@@ -571,11 +758,16 @@ function ReglagesMarche({
   const { envoyer, enCours, erreur } = useEnvoi()
   const toast = useToast()
   const [langue, setLangue] = useState(marche.langue)
+  const [fuseau, setFuseau] = useState(marche.fuseau)
   const [taux, setTaux] = useState(marche.taux_vers_xof)
   const [villes, setVilles] = useState(marche.villes.join(', '))
+  const fuseaux = FUSEAUX_MONDE.includes(marche.fuseau)
+    ? FUSEAUX_MONDE
+    : [marche.fuseau, ...FUSEAUX_MONDE]
   const go = async () => {
     const corps: Record<string, unknown> = {
       langue,
+      fuseau,
       villes: villes
         .split(',')
         .map((x) => x.trim())
@@ -605,7 +797,12 @@ function ReglagesMarche({
       <div className="grid grid-cols-2 gap-3 text-[13px]">
         <label className="flex flex-col gap-1.5">
           Fuseau
-          <Input value={marche.fuseau} disabled />
+          <Select
+            label="Fuseau"
+            value={fuseau}
+            onChange={setFuseau}
+            options={fuseaux.map((f) => [f, f.replace(/_/g, ' ')])}
+          />
         </label>
         <label className="flex flex-col gap-1.5">
           Devise affichée
@@ -861,7 +1058,7 @@ export function Boutiques() {
                 {b.marches.length ? (
                   b.marches.map((m) => (
                     <span key={m} title={m}>
-                      <CountryTag c={m as CodeMarche} />
+                      <CountryTag c={m} />
                     </span>
                   ))
                 ) : (
@@ -1369,6 +1566,7 @@ export function Agences() {
   const marches = useDonnees<Marche[]>('/config/marches')
   const [edit, setEdit] = useState<Agence | 'nouvelle' | null>(null)
   const actifs = (marches.donnees ?? []).filter((m) => m.actif)
+  const nomPays = (code: string) => marches.donnees?.find((m) => m.code === code)?.nom
   const toutes = agences.donnees ?? []
   const actives = toutes.filter((a) => a.active)
   const sansAgence = actifs.filter((m) => !actives.some((a) => a.marche_id === m.id))
@@ -1447,7 +1645,7 @@ export function Agences() {
             </div>
             <div className="flex flex-wrap gap-1.5">
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-surface2 px-2 py-0.5 text-[12px]">
-                <CountryTag c={a.marche as CodeMarche} full />
+                <CountryTag c={a.marche} nom={nomPays(a.marche)} />
                 <span className="tnum text-muted">
                   · {nf(a.livraison + a.frais_par_commande)} F
                 </span>
@@ -1514,6 +1712,7 @@ function FormAgence({
   onFait: () => void
 }) {
   const { envoyer, enCours, erreur } = useEnvoi()
+  const nomPays = (code: string) => marches.find((m) => m.code === code)?.nom
   const toast = useToast()
   const [v, setV] = useState({
     marche_id: a?.marche_id ?? marches[0]?.id ?? '',
@@ -1635,7 +1834,7 @@ function FormAgence({
                 {x.nom}
               </button>
             ))}
-            {a && !pays.length && <CountryTag c={a.marche as CodeMarche} full />}
+            {a && !pays.length && <CountryTag c={a.marche} nom={nomPays(a.marche)} />}
           </div>
           <span className="text-[11.5px] text-muted">
             Une agence travaille dans un seul pays : si elle en couvre plusieurs, crée-la une fois
@@ -2076,7 +2275,7 @@ export function Comptes() {
               className="grid grid-cols-[150px_1fr_90px] items-center gap-3 text-[13px]"
             >
               <span className="truncate">
-                <CountryTag c={r.m.code as CodeMarche} full />
+                <CountryTag c={r.m.code} nom={r.m.nom} />
               </span>
               <span className="flex h-3 overflow-hidden rounded-full bg-surface2" />
               <b className="tnum text-right text-muted">—</b>
@@ -2091,7 +2290,7 @@ export function Comptes() {
             className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4"
           >
             <div className="flex items-center gap-3">
-              <CountryTag c={r.m.code as CodeMarche} />
+              <CountryTag c={r.m.code} />
               <span className="flex flex-1 flex-col">
                 <b className="text-[15px]">{r.m.nom}</b>
                 <span className="text-[12px] text-muted">

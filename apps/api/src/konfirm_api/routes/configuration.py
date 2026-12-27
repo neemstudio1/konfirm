@@ -6,13 +6,14 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any, Literal, LiteralString
 from uuid import UUID
+from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from konfirm_chiffres.commandes import STATUTS_CONFIRMES, taux_confirmation, taux_livraison
 from konfirm_chiffres.couts import Agence, CoutMarche, couts_pays
 from konfirm_db.droits import Droit
 from psycopg import sql
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from konfirm_api.erreurs import traduire_erreurs_bd
 from konfirm_api.routes.commandes import PAYS_COMMANDE
@@ -151,8 +152,21 @@ async def activite_marches(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
     ]
 
 
+Taux = Annotated[Decimal, Field(gt=0, max_digits=14, decimal_places=6)]
+
+
+def fuseau_connu(v: str | None) -> str | None:
+    if v is not None and v not in available_timezones():
+        raise ValueError("Fuseau inconnu")
+    return v
+
+
 class NouveauMarche(BaseModel):
+    """N'importe quel pays du référentiel mondial ; devise, fuseau et indicatif s'en déduisent."""
+
     code: str = Field(pattern="^[A-Z]{2}$")
+    langue: Literal["fr", "en"] | None = None
+    taux_vers_xof: Taux | None = None
 
 
 @routeur.post("/marches", status_code=status.HTTP_201_CREATED)
@@ -160,17 +174,21 @@ async def creer_marche(corps: NouveauMarche, membre: Modifier, cx: Bd) -> dict[s
     async with traduire_erreurs_bd(doublon="Ce pays est déjà dans tes marchés"):
         ligne = await une(
             cx,
-            "insert into marches (organisation_id, code) values (%s, %s) returning id",
-            (membre.organisation_id, corps.code),
+            "insert into marches (organisation_id, code, langue, taux_vers_xof)"
+            " values (%s, %s, %s, coalesce(%s, 1)) returning id",
+            (membre.organisation_id, corps.code, corps.langue, corps.taux_vers_xof),
         )
-    await journaliser(cx, membre, "creer", "marche", ligne["id"], None, {"code": corps.code})
+    await journaliser(
+        cx, membre, "creer", "marche", ligne["id"], None, corps.model_dump(exclude_none=True)
+    )
     return ligne
 
 
 class MarcheModifie(BaseModel):
     actif: bool | None = None
     langue: Literal["fr", "en"] | None = None
-    taux_vers_xof: Decimal | None = Field(default=None, gt=0, max_digits=14, decimal_places=6)
+    taux_vers_xof: Taux | None = None
+    fuseau: Annotated[str | None, AfterValidator(fuseau_connu)] = None
     villes: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = None
 
 
