@@ -108,10 +108,10 @@ create table factures (
 -- =====================================================================
 -- 2. CONFIGURATION (7)
 -- =====================================================================
-create table marches (                                     -- créés par l'utilisateur, un des 15 pays (24 déc.)
+create table marches (                                     -- créés par l'utilisateur, n'importe quel pays du monde (27 déc.)
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references organisations(id) on delete cascade,
-  code text not null,                                      -- CI, SN, CM, MA… (technique.marches_reference)
+  code text not null,                                      -- CI, SN, FR, BR… (technique.marches_reference : 242 pays, 0009)
   nom text not null,
   actif boolean not null default true,
   langue text not null default 'fr',

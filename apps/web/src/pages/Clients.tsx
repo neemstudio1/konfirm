@@ -1,24 +1,28 @@
-// Clients (J06, portage de pages/Customers.tsx) : un client = un numéro de téléphone, toutes
-// boutiques confondues. Le score est calculé par l'API (packages/chiffres) ; la liste noire est
-// partagée dans toute l'organisation.
+// Clients (J06), portage fidèle de prototype/source/src/pages/Customers.tsx : un client = un
+// numéro de téléphone, toutes boutiques confondues. Le risque et les étiquettes sont calculés par
+// l'API (packages/chiffres) ; la liste noire est partagée dans toute l'organisation.
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Ban, Search, ShieldCheck } from 'lucide-react'
 import {
   Button,
   Card,
+  CountryTag,
   Drawer,
   Empty,
-  Input,
   PageHeader,
-  Row,
+  Etiquette,
+  Risk,
+  Select,
   StatusBadge,
-  Table,
+  ago,
   cx,
   initials,
 } from '../components/ui'
 import { Chargement, MessageErreur, francs, useDonnees, useEnvoi } from '../lib/donnees'
 import { useSession } from '../lib/session'
 import type { Statut } from '../lib/statuts'
+import { useToast } from '../lib/toast'
 
 type Segment = 'fidele' | 'a_surveiller' | 'bloque'
 
@@ -26,6 +30,7 @@ type Client = {
   cle: string
   telephone: string | null
   nom: string | null
+  pays: string | null
   boutiques: string[]
   commandes: number
   livrees: number
@@ -33,7 +38,10 @@ type Client = {
   pas_commande: number
   encaisse: number
   derniere: string | null
+  derniere_id: string | null
+  derniere_numero: string | null
   score: number | null
+  risque: number | null
   segments: Segment[]
   en_liste_noire: boolean
 }
@@ -53,159 +61,196 @@ type Fiche = Client & {
   signalements: { motif: string | null; signale_le: string; par: string }[]
 }
 
-const SEGMENTS: Record<Segment, { label: string; cls: string }> = {
-  fidele: { label: 'Fidèle', cls: 'text-pos' },
-  a_surveiller: { label: 'À surveiller', cls: 'text-warn' },
-  bloque: { label: 'Bloqué', cls: 'text-neg' },
-}
-const FILTRES: [Segment | 'tous', string][] = [
-  ['tous', 'Tous'],
-  ['fidele', 'Fidèles'],
-  ['a_surveiller', 'À surveiller'],
-  ['bloque', 'Bloqués'],
-]
-
-const date = (d: string | null) => (d ? new Date(d).toLocaleDateString('fr-FR') : '—')
-
-function Score({ v }: { v: number | null }) {
-  if (v === null) return <span className="text-muted">—</span>
-  return (
-    <b className={cx('tnum', v >= 70 ? 'text-pos' : v >= 40 ? 'text-warn' : 'text-neg')}>{v} %</b>
-  )
+const TAGS: Record<Segment, { label: string; cls: string }> = {
+  fidele: { label: 'Fidèle', cls: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' },
+  a_surveiller: {
+    label: 'À surveiller',
+    cls: 'bg-amber-500/10 text-amber-700 dark:text-amber-300',
+  },
+  bloque: { label: 'Bloqué', cls: 'bg-red-500/10 text-red-700 dark:text-red-300' },
 }
 
-const COLS = '1.6fr 1.2fr 1.1fr .5fr .6fr 1fr .7fr 1fr'
+const COLS = '1.6fr 1.2fr .7fr .7fr .7fr 1fr 1fr 1.3fr 1fr'
 
 export default function Clients() {
-  const [recherche, setRecherche] = useState('')
-  const [segment, setSegment] = useState<Segment | 'tous'>('tous')
+  const { peut } = useSession()
+  const toast = useToast()
+  const gerer = peut('commandes.gerer')
+  const [q, setQ] = useState('')
+  const [seg, setSeg] = useState('all')
+  const [country, setCountry] = useState('all')
   const [ouvert, setOuvert] = useState<string | null>(null)
   const params: Record<string, string> = {}
-  if (recherche.trim()) params.recherche = recherche.trim()
-  if (segment !== 'tous') params.segment = segment
+  if (q.trim()) params.recherche = q.trim()
+  if (seg !== 'all') params.segment = seg
+  if (country !== 'all') params.pays = country
   const clients = useDonnees<Client[]>('/clients', params)
+  const marches = useDonnees<{ code: string; nom: string }[]>('/config/marches')
+  const { envoyer, enCours, erreur } = useEnvoi()
+  const bloquer = async (c: Client, on: boolean) => {
+    if (!c.telephone) return
+    const ok = on
+      ? await envoyer('/liste-noire', { methode: 'POST', corps: { telephone: c.telephone } })
+      : await envoyer(`/liste-noire/${encodeURIComponent(c.telephone)}`, { methode: 'DELETE' })
+    if (!ok) return
+    toast(
+      on ? 'Numéro bloqué : ses prochaines commandes iront en « À traiter »' : 'Client débloqué',
+    )
+    clients.recharger()
+  }
+  const shown = clients.donnees ?? []
   return (
     <>
       <PageHeader
         title="Clients"
-        sub="Un client = un numéro de téléphone, toutes boutiques confondues. Le score dit quelle part de ses commandes a été livrée ; un numéro bloqué l’est pour toute ton équipe."
+        sub="Un client = un numéro de téléphone, toutes boutiques confondues. Le score sert à prioriser et à bloquer les faux clients."
       />
       <div className="flex flex-wrap items-center gap-2.5">
         <label className="flex h-10 min-w-[240px] items-center gap-2 rounded-[10px] border border-line bg-surface px-3 text-muted">
           <Search size={15} />
           <input
-            value={recherche}
-            onChange={(e) => setRecherche(e.target.value)}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
             placeholder="Nom ou numéro…"
             aria-label="Chercher un client"
             className="flex-1 bg-transparent text-[13px] text-ink outline-none"
           />
         </label>
-        <div role="group" aria-label="Segment" className="flex flex-wrap gap-2">
-          {FILTRES.map(([k, l]) => (
-            <button
-              key={k}
-              type="button"
-              className="ktag"
-              data-on={segment === k}
-              aria-pressed={segment === k}
-              onClick={() => setSegment(k)}
-            >
-              {l}
-            </button>
-          ))}
-        </div>
-        {clients.donnees && (
-          <span className="text-[13px] text-muted">{clients.donnees.length} clients</span>
-        )}
+        <Select
+          label="Segment"
+          value={seg}
+          onChange={setSeg}
+          options={[
+            ['all', 'Tous les clients'],
+            ['fidele', 'Fidèles'],
+            ['a_surveiller', 'À surveiller'],
+            ['bloque', 'Bloqués'],
+          ]}
+        />
+        <Select
+          label="Pays"
+          value={country}
+          onChange={setCountry}
+          options={[
+            ['all', 'Tous les pays'],
+            ...(marches.donnees ?? []).map((m) => [m.code, m.nom] as [string, string]),
+          ]}
+        />
+        {clients.donnees && <span className="text-[13px] text-muted">{shown.length} clients</span>}
       </div>
-      <MessageErreur texte={clients.erreur} />
+      <MessageErreur texte={clients.erreur ?? erreur} />
       {!clients.donnees && !clients.erreur && <Chargement />}
       {clients.donnees && (
         <Card className="overflow-hidden">
-          {clients.donnees.length === 0 ? (
-            <Empty text="Aucun client pour l’instant : ils apparaissent avec les commandes reçues de Shopify." />
-          ) : (
-            <Table
-              cols={COLS}
-              min={960}
-              head={['Client', 'Téléphone', 'Boutiques', 'Cmd', 'Livrées', 'Encaissé', 'Score', '']}
-            >
-              {clients.donnees.map((c) => (
-                <Row key={c.cle} cols={COLS} onClick={() => setOuvert(c.cle)}>
+          <div className="overflow-x-auto">
+            <div className="min-w-[1000px]">
+              <div
+                className="grid gap-3 border-b border-line bg-surface2 px-5 py-2.5"
+                style={{ gridTemplateColumns: COLS }}
+              >
+                {[
+                  'Client',
+                  'Téléphone',
+                  'Pays',
+                  'Cmd',
+                  'Livrées',
+                  'Encaissé',
+                  'Risque',
+                  'Tags',
+                  '',
+                ].map((h) => (
+                  <span key={h} className="th">
+                    {h}
+                  </span>
+                ))}
+              </div>
+              {shown.length === 0 && (
+                <Empty text="Aucun client pour l’instant : ils apparaissent avec les commandes reçues de Shopify." />
+              )}
+              {shown.slice(0, 80).map((c) => (
+                <div
+                  key={c.cle}
+                  className="grid items-center gap-3 border-b border-line px-5 py-2.5 text-[13px]"
+                  style={{ gridTemplateColumns: COLS }}
+                >
                   <span className="flex items-center gap-2.5">
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brandsoft text-[11px] font-bold text-brandink">
                       {initials(c.nom || '?')}
                     </span>
                     <span className="flex min-w-0 flex-col">
-                      <b className="truncate">{c.nom || 'Sans nom'}</b>
-                      <span className="text-xs text-muted">Dernière : {date(c.derniere)}</span>
+                      <button
+                        type="button"
+                        onClick={() => setOuvert(c.cle)}
+                        className="truncate text-left font-bold hover:text-brandink"
+                      >
+                        {c.nom || 'Sans nom'}
+                      </button>
+                      {c.derniere_id && c.derniere && (
+                        <Link
+                          to={`/commandes/${encodeURIComponent(c.derniere_id)}`}
+                          className="text-xs text-muted hover:text-brandink"
+                        >
+                          Dernière : {c.derniere_numero ?? '—'} · {ago(Date.parse(c.derniere))}
+                        </Link>
+                      )}
                     </span>
                   </span>
                   <span className={cx(!c.telephone && 'text-neg')}>
                     {c.telephone ?? 'Numéro invalide'}
                   </span>
-                  <span className="truncate text-muted">{c.boutiques.join(', ')}</span>
-                  <span className="tnum">{c.commandes}</span>
-                  <span className="tnum">{c.livrees}</span>
-                  <span className="tnum">{francs(c.encaisse)}</span>
-                  <Score v={c.score} />
-                  <span className="flex flex-wrap gap-x-2 text-[12px] font-semibold">
-                    {c.segments.map((s) => (
-                      <span key={s} className={SEGMENTS[s].cls}>
-                        {SEGMENTS[s].label}
-                      </span>
+                  {c.pays ? <CountryTag c={c.pays} /> : <span className="text-muted">—</span>}
+                  <span>{c.commandes}</span>
+                  <span>{c.livrees}</span>
+                  <span>{francs(c.encaisse)}</span>
+                  {c.risque === null ? (
+                    <span className="text-muted">—</span>
+                  ) : (
+                    <Risk v={c.risque} />
+                  )}
+                  <span className="flex flex-wrap gap-1">
+                    {c.segments.map((t) => (
+                      <Etiquette key={t} className={cx(TAGS[t].cls, 'px-2 py-0.5 text-[11px]')}>
+                        {TAGS[t].label}
+                      </Etiquette>
                     ))}
                   </span>
-                </Row>
+                  {gerer && c.telephone ? (
+                    c.en_liste_noire ? (
+                      <Button size="sm" disabled={enCours} onClick={() => void bloquer(c, false)}>
+                        <ShieldCheck size={13} />
+                        Débloquer
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={enCours}
+                        onClick={() => void bloquer(c, true)}
+                      >
+                        <Ban size={13} />
+                        Bloquer
+                      </Button>
+                    )
+                  ) : (
+                    <span />
+                  )}
+                </div>
               ))}
-            </Table>
-          )}
+            </div>
+          </div>
         </Card>
       )}
-      {ouvert && (
-        <FicheClient cle={ouvert} onClose={() => setOuvert(null)} onChange={clients.recharger} />
-      )}
+      {ouvert && <FicheClient cle={ouvert} onClose={() => setOuvert(null)} />}
     </>
   )
 }
 
-function FicheClient({
-  cle,
-  onClose,
-  onChange,
-}: {
-  cle: string
-  onClose: () => void
-  onChange: () => void
-}) {
-  const { peut } = useSession()
+// Historique par numéro (fiche J06) : toutes ses commandes, tous statuts, et qui l'a signalé.
+// Ouvert en cliquant sur le nom ; le prototype n'a pas cet écran, il reprend ses briques.
+function FicheClient({ cle, onClose }: { cle: string; onClose: () => void }) {
   const fiche = useDonnees<Fiche>(`/clients/${encodeURIComponent(cle)}`)
-  const { envoyer, enCours, erreur } = useEnvoi()
-  const [motif, setMotif] = useState('')
   const f = fiche.donnees
-  const apres = () => {
-    fiche.recharger()
-    onChange()
-  }
-  const bloquer = async () => {
-    if (!f?.telephone) return
-    const ok = await envoyer('/liste-noire', {
-      methode: 'POST',
-      corps: { telephone: f.telephone, motif: motif.trim() || null },
-    })
-    if (ok) {
-      setMotif('')
-      apres()
-    }
-  }
-  const debloquer = async () => {
-    if (!f?.telephone) return
-    const ok = await envoyer(`/liste-noire/${encodeURIComponent(f.telephone)}`, {
-      methode: 'DELETE',
-    })
-    if (ok) apres()
-  }
+  const date = (d: string) => new Date(d).toLocaleDateString('fr-FR')
   return (
     <Drawer open onClose={onClose} title={<b>{f?.nom || 'Client'}</b>}>
       <div className="flex flex-col gap-4 p-5 text-[13px]">
@@ -213,66 +258,35 @@ function FicheClient({
         {!f && !fiche.erreur && <Chargement />}
         {f && (
           <>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  ['Téléphone', f.telephone ?? 'Numéro invalide'],
                   ['Score', f.score === null ? '—' : `${f.score} %`],
-                  ['Commandes', String(f.commandes)],
                   ['Livrées', String(f.livrees)],
                   ['Refusées', String(f.refusees)],
                   ['« Pas commandé »', String(f.pas_commande)],
+                  ['Commandes', String(f.commandes)],
                   ['Encaissé', francs(f.encaisse)],
-                  ['Boutiques', f.boutiques.join(', ')],
                 ] as const
               ).map(([a, b]) => (
                 <div key={a} className="flex flex-col rounded-xl bg-surface2 px-3 py-2">
                   <span className="text-xs text-muted">{a}</span>
-                  <b className="truncate">{b}</b>
+                  <b>{b}</b>
                 </div>
               ))}
             </div>
-            {f.en_liste_noire ? (
-              <div className="flex flex-col gap-2 rounded-xl border border-line p-3">
-                <b className="text-neg">En liste noire pour toute l’organisation</b>
-                <span className="text-muted">
-                  Ses nouvelles commandes passent en « À traiter » et ne reçoivent aucun message
-                  automatique.
-                </span>
+            {f.en_liste_noire && (
+              <div className="flex flex-col gap-1 rounded-xl border border-line p-3">
+                <b className="text-neg">Bloqué pour toute l’organisation</b>
                 {f.signalements.map((s, i) => (
-                  <span key={i}>
+                  <span key={i} className="text-muted">
                     {s.par} · {date(s.signale_le)}
                     {s.motif ? ` · ${s.motif}` : ''}
                   </span>
                 ))}
               </div>
-            ) : null}
-            {peut('commandes.gerer') && f.telephone && (
-              <div className="flex flex-col gap-2">
-                <Input
-                  value={motif}
-                  maxLength={300}
-                  onChange={(e) => setMotif(e.target.value)}
-                  placeholder="Motif (facultatif) : n’a pas commandé, refus à la porte…"
-                  aria-label="Motif"
-                />
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="danger" disabled={enCours} onClick={() => void bloquer()}>
-                    <Ban size={13} />
-                    {f.en_liste_noire ? 'Ajouter mon signalement' : 'Bloquer ce numéro'}
-                  </Button>
-                  {f.en_liste_noire && (
-                    <Button disabled={enCours} onClick={() => void debloquer()}>
-                      <ShieldCheck size={13} />
-                      Débloquer
-                    </Button>
-                  )}
-                </div>
-                <MessageErreur texte={erreur} />
-              </div>
             )}
-            <div className="flex flex-col gap-1">
-              <b>Historique ({f.historique.length})</b>
+            <div className="flex flex-col">
               {f.historique.map((h) => (
                 <div
                   key={h.id}
@@ -281,7 +295,6 @@ function FicheClient({
                   <span className="flex min-w-0 flex-col">
                     <span className="truncate">
                       {h.numero ?? '—'} · {h.produit}
-                      {h.en_test ? ' · test' : ''}
                     </span>
                     <span className="text-xs text-muted">
                       {h.boutique} · {date(h.recue_le)}

@@ -1,11 +1,9 @@
 // Composants de base, portés de prototype/source/src/components/ui.tsx.
-// « Pill » n'est pas porté : c'est une pastille générique, interdite par la DA.
 import { clsx } from 'clsx'
 import { X } from 'lucide-react'
 import type React from 'react'
 import { useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
-import { MARCHES, type CodeMarche } from '../lib/marches'
 import { STATUTS, type Statut } from '../lib/statuts'
 
 export const cx = clsx
@@ -107,13 +105,34 @@ export function StatusBadge({ s, className }: { s: Statut; className?: string })
     </span>
   )
 }
-export function CountryTag({ c, full }: { c: CodeMarche; full?: boolean }) {
+// Étiquette d'état (statut, segment, rôle), au dessin du prototype. Jamais pour un filtre : les
+// filtres utilisent .ktag ou un Select (CLAUDE.md, section 4).
+export function Etiquette({
+  children,
+  className,
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <span
+      className={cx(
+        'inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold',
+        className,
+      )}
+    >
+      {children}
+    </span>
+  )
+}
+// Code du pays, et son nom si on le donne (les pays viennent du référentiel mondial, en base).
+export function CountryTag({ c, nom }: { c: string; nom?: string }) {
   return (
     <span className="inline-flex items-center gap-2 whitespace-nowrap">
       <span className="inline-flex h-[22px] w-[30px] items-center justify-center rounded-md bg-brandsoft text-[11px] font-bold text-brandink">
         {c}
       </span>
-      {full && <span>{MARCHES[c]}</span>}
+      {nom && <span>{nom}</span>}
     </span>
   )
 }

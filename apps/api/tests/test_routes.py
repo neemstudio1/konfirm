@@ -132,7 +132,8 @@ def test_configuration_par_l_api(personne: Any) -> None:
     p = personne("p@exemple.com")
     p.creer_organisation()
     pays = p.get("/config/pays").json()
-    assert len(pays) == 15 and not any(x["deja_cree"] for x in pays)
+    assert len(pays) == 242 and not any(x["deja_cree"] for x in pays)
+    assert [x["code"] for x in pays[:2]] == ["CI", "SN"]  # les 15 de départ en tête
     ci = p.post("/config/marches", {"code": "CI"}).json()["id"]
     sn = p.post("/config/marches", {"code": "SN"}).json()["id"]
     assert p.post("/config/marches", {"code": "CI"}).status_code == 409
@@ -154,6 +155,22 @@ def test_configuration_par_l_api(personne: Any) -> None:
     p.patch(f"/config/marches/{sn}", {"actif": False})
     assert [m["code"] for m in p.get("/config/marches", params={"actifs": "true"}).json()] == ["CI"]
     assert len(p.get("/config/marches").json()) == 2
+
+    # n'importe quel pays du monde, avec son taux ; fuseau modifiable mais vérifié
+    fr = p.post("/config/marches", {"code": "FR", "taux_vers_xof": "655.957"})
+    assert fr.status_code == 201, fr.text
+    us = p.post("/config/marches", {"code": "US"}).json()["id"]
+    assert p.patch(f"/config/marches/{us}", {"fuseau": "America/Chicago"}).status_code == 200
+    assert p.patch(f"/config/marches/{us}", {"fuseau": "Lune/Base"}).status_code == 422
+    m = {x["code"]: x for x in p.get("/config/marches").json()}
+    assert (m["FR"]["devise"], m["FR"]["fuseau"], float(m["FR"]["taux_vers_xof"])) == (
+        "EUR", "Europe/Paris", 655.957,
+    )  # fmt: skip
+    assert m["US"]["fuseau"] == "America/Chicago" and m["US"]["langue"] == "en"
+    assert {x["code"] for x in p.get("/config/pays").json() if x["deja_cree"]} == {
+        "CI", "SN", "FR", "US",
+    }  # fmt: skip
+    p.patch(f"/config/marches/{us}", {"actif": False})
 
     assert (
         p.post(

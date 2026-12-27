@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import { SessionProvider, useSession } from './lib/session'
+import { ToastProvider } from './lib/toast'
 import { ROUTES } from './navigation'
 import Bienvenue from './pages/auth/Bienvenue'
 import { CadreAuth, retenirApres } from './pages/auth/Cadre'
@@ -82,7 +83,9 @@ export default function App() {
   return (
     <BrowserRouter>
       <SessionProvider>
-        <AppRoutes />
+        <ToastProvider>
+          <AppRoutes />
+        </ToastProvider>
       </SessionProvider>
     </BrowserRouter>
   )

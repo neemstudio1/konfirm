@@ -83,18 +83,21 @@ def test_nouvelle_organisation_a_ses_reglages_mais_aucun_marche(bd: Any) -> None
     with en_tant_que(bd, uid, "p@exemple.com"):
         assert bd.execute("select * from marches").fetchall() == []
         reglages = bd.execute("select * from reglages").fetchall()
-        # la liste des 15 pays, pour choisir
+        # tous les pays du monde pour choisir, les 15 de départ en tête
         pays = bd.execute("select code from technique.marches_reference order by ordre").fetchall()
-    assert [p["code"] for p in pays] == [
+    codes = [p["code"] for p in pays]
+    assert codes[:15] == [
         "CI", "SN", "CM", "MA", "ML", "BF", "KE", "CD", "GA", "CG", "GN", "NE", "TD", "ZM", "CF",
     ]  # fmt: skip
+    assert len(codes) == len(set(codes)) == 242
+    assert {"FR", "BJ", "TG", "NG", "BR", "US"} <= set(codes)
     assert len(reglages) == 1 and reglages[0]["organisation_id"] == org
     r = reglages[0]
     assert (r["seuil_low"], r["seuil_middle"]) == (15000, 29900)
     assert (r["objectif_confirmation"], r["objectif_livraison"]) == (75, 65)
 
 
-def test_un_marche_cree_est_pre_rempli_depuis_les_15_pays(bd: Any) -> None:
+def test_un_marche_cree_est_pre_rempli_depuis_le_referentiel(bd: Any) -> None:
     uid = creer_compte(bd, "p@exemple.com")
     org = creer_organisation(bd, uid, "p@exemple.com")
     with en_tant_que(bd, uid, "p@exemple.com"):
@@ -106,6 +109,12 @@ def test_un_marche_cree_est_pre_rempli_depuis_les_15_pays(bd: Any) -> None:
         # pas deux fois le même pays, et pas de pays inconnu
         refuse(bd, "insert into marches (organisation_id, code) values (%s, 'CM')", (org,))
         refuse(bd, "insert into marches (organisation_id, code) values (%s, 'XX')", (org,))
+        # un pays hors des 15 de départ
+        creer_marche(bd, org, "BR")
+        br = bd.execute("select * from marches where code = 'BR'").fetchone()
+        assert (br["nom"], br["devise"], br["fuseau"], br["indicatif"], br["langue"]) == (
+            "Brésil", "BRL", "America/Sao_Paulo", "+55", "en",
+        )  # fmt: skip
 
 
 def test_un_marche_en_pause_sort_de_la_liste_des_filtres(bd: Any) -> None:

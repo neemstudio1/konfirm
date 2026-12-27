@@ -30,6 +30,35 @@ const REPONSES: Record<string, unknown> = {
     droits: TOUS,
   },
   '/config/reglages': { seuil_low: 15000, seuil_middle: 29900 },
+  '/config/pays': [
+    {
+      code: 'CI',
+      nom: "Côte d'Ivoire",
+      devise: 'XOF',
+      fuseau: 'Africa/Abidjan',
+      indicatif: '+225',
+      langue: 'fr',
+      deja_cree: true,
+    },
+    {
+      code: 'BJ',
+      nom: 'Bénin',
+      devise: 'XOF',
+      fuseau: 'Africa/Porto-Novo',
+      indicatif: '+229',
+      langue: 'fr',
+      deja_cree: false,
+    },
+    {
+      code: 'FR',
+      nom: 'France',
+      devise: 'EUR',
+      fuseau: 'Europe/Paris',
+      indicatif: '+33',
+      langue: 'fr',
+      deja_cree: false,
+    },
+  ],
   '/config/marches': [
     {
       id: 'm1',
@@ -42,6 +71,23 @@ const REPONSES: Record<string, unknown> = {
       fuseau: 'Africa/Abidjan',
       indicatif: '+225',
       villes: [],
+    },
+  ],
+  '/config/agences': [
+    {
+      id: 'a1',
+      marche_id: 'm1',
+      marche: 'CI',
+      nom: 'Rapido Express',
+      type: 'agence',
+      contact: null,
+      delai_reversement_jours: 7,
+      stockage_par_unite_mois: 0,
+      livraison: 2000,
+      colis_refuse: 1000,
+      commission_pct: '3',
+      frais_par_commande: 200,
+      active: true,
     },
   ],
   '/config/couts-pays': [
@@ -192,13 +238,25 @@ describe('connexion et organisation', () => {
 describe('configuration', () => {
   test('marchés : les coûts appliqués viennent de l’API, agence comprise', async () => {
     ouvrir('/marches')
-    await waitFor(() => expect(screen.getByText('Tarifs de l’agence active')).toBeTruthy())
-    expect(screen.getByText('2 200 F')).toBeTruthy()
+    await waitFor(() => expect(screen.getAllByText('Rapido Express').length).toBeGreaterThan(0))
+    expect(screen.getAllByTitle('Tarif de Rapido Express')[0]?.textContent).toBe('2\u202f200')
+  })
+
+  test('marchés : seuls les pays choisis, et « Ajouter un marché » ouvre le monde', async () => {
+    ouvrir('/marches')
+    await waitFor(() => expect(screen.getByRole('switch', { name: /Activer Côte/ })).toBeTruthy())
+    expect(screen.queryByRole('switch', { name: /Activer Sénégal/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Ajouter un marché/ }))
+    fireEvent.change(await screen.findByLabelText('Chercher un pays'), {
+      target: { value: 'benin' },
+    })
+    expect(await screen.findByText('Bénin')).toBeTruthy()
+    expect(screen.queryByText('France')).toBeNull()
   })
 
   test('sans le droit de modifier, pas de bouton pour ajouter', async () => {
     ouvrir('/agences', { droits: ['configuration.voir'] })
-    await waitFor(() => expect(screen.getByText('Aucune agence pour l’instant.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Rapido Express')).toBeTruthy())
     expect(screen.queryByRole('button', { name: /Nouvelle agence/ })).toBeNull()
   })
 

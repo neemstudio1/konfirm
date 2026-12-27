@@ -6,14 +6,17 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any, Literal, LiteralString
 from uuid import UUID
+from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from konfirm_chiffres.commandes import STATUTS_CONFIRMES, taux_confirmation, taux_livraison
 from konfirm_chiffres.couts import Agence, CoutMarche, couts_pays
 from konfirm_db.droits import Droit
 from psycopg import sql
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from konfirm_api.erreurs import traduire_erreurs_bd
+from konfirm_api.routes.commandes import PAYS_COMMANDE
 from konfirm_api.securite import Connexion, Membre, bd, exige_droit, journaliser
 
 routeur = APIRouter()
@@ -132,8 +135,38 @@ async def marches(membre: Voir, cx: Bd, actifs: bool = False) -> list[dict[str, 
     )
 
 
+@routeur.get("/marches/activite")
+async def activite_marches(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
+    """Colonnes « Cmd » et « Confirmation » de l'écran Marchés, hors commandes de test."""
+    curseur = await cx.execute(
+        f"select {PAYS_COMMANDE} as code, count(*)::int as commandes,"  # noqa: S608 (texte fixe)
+        " count(*) filter (where c.statut::text = any(%s))::int as confirmees"
+        " from commandes c join boutiques b on b.id = c.boutique_id"
+        " where b.organisation_id = %s and not c.en_test group by 1",
+        (sorted(STATUTS_CONFIRMES), membre.organisation_id),
+    )
+    return [
+        {**r, "taux_confirmation": taux_confirmation(r["commandes"], r["confirmees"])}
+        for r in await curseur.fetchall()
+        if r["code"] is not None
+    ]
+
+
+Taux = Annotated[Decimal, Field(gt=0, max_digits=14, decimal_places=6)]
+
+
+def fuseau_connu(v: str | None) -> str | None:
+    if v is not None and v not in available_timezones():
+        raise ValueError("Fuseau inconnu")
+    return v
+
+
 class NouveauMarche(BaseModel):
+    """N'importe quel pays du référentiel mondial ; devise, fuseau et indicatif s'en déduisent."""
+
     code: str = Field(pattern="^[A-Z]{2}$")
+    langue: Literal["fr", "en"] | None = None
+    taux_vers_xof: Taux | None = None
 
 
 @routeur.post("/marches", status_code=status.HTTP_201_CREATED)
@@ -141,17 +174,21 @@ async def creer_marche(corps: NouveauMarche, membre: Modifier, cx: Bd) -> dict[s
     async with traduire_erreurs_bd(doublon="Ce pays est déjà dans tes marchés"):
         ligne = await une(
             cx,
-            "insert into marches (organisation_id, code) values (%s, %s) returning id",
-            (membre.organisation_id, corps.code),
+            "insert into marches (organisation_id, code, langue, taux_vers_xof)"
+            " values (%s, %s, %s, coalesce(%s, 1)) returning id",
+            (membre.organisation_id, corps.code, corps.langue, corps.taux_vers_xof),
         )
-    await journaliser(cx, membre, "creer", "marche", ligne["id"], None, {"code": corps.code})
+    await journaliser(
+        cx, membre, "creer", "marche", ligne["id"], None, corps.model_dump(exclude_none=True)
+    )
     return ligne
 
 
 class MarcheModifie(BaseModel):
     actif: bool | None = None
     langue: Literal["fr", "en"] | None = None
-    taux_vers_xof: Decimal | None = Field(default=None, gt=0, max_digits=14, decimal_places=6)
+    taux_vers_xof: Taux | None = None
+    fuseau: Annotated[str | None, AfterValidator(fuseau_connu)] = None
     villes: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = None
 
 
@@ -387,6 +424,28 @@ async def boutiques(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
 
 Domaine = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]*\.myshopify\.com$", max_length=120)]
 CodePays = Annotated[str, Field(pattern="^[A-Z]{2}$")]
+
+
+@routeur.get("/boutiques/activite")
+async def activite_boutiques(membre: Voir, cx: Bd) -> list[dict[str, Any]]:
+    """Chiffres des cartes de l'écran Boutiques, hors commandes de test."""
+    curseur = await cx.execute(
+        "select c.boutique_id, count(*)::int as commandes,"
+        " count(*) filter (where c.statut::text = any(%s))::int as confirmees,"
+        " count(*) filter (where c.statut = 'livree')::int as livrees,"
+        " max(c.recue_le) as derniere"
+        " from commandes c join boutiques b on b.id = c.boutique_id"
+        " where b.organisation_id = %s and not c.en_test group by c.boutique_id",
+        (sorted(STATUTS_CONFIRMES), membre.organisation_id),
+    )
+    return [
+        {
+            **r,
+            "taux_confirmation": taux_confirmation(r["commandes"], r["confirmees"]),
+            "taux_livraison": taux_livraison(r["confirmees"], r["livrees"]),
+        }
+        for r in await curseur.fetchall()
+    ]
 
 
 class ChampsBoutique(BaseModel):
