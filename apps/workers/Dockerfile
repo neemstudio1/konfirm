@@ -16,7 +16,8 @@ FROM base AS dev
 COPY apps apps
 COPY packages packages
 RUN uv sync --frozen --package konfirm-workers
-CMD ["watchfiles", "--filter", "python", "procrastinate --app=konfirm_workers.app.app worker", "apps", "packages"]
+# Lanceur maison : il relance le worker si la base devient injoignable (voir lancer.py).
+CMD ["watchfiles", "--filter", "python", "python -m konfirm_workers.lancer", "apps", "packages"]
 
 FROM base AS construction
 COPY apps apps
@@ -28,4 +29,4 @@ ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 ENVIRONNEMENT=production
 RUN useradd --system --no-create-home konfirm
 COPY --from=construction /opt/venv /opt/venv
 USER konfirm
-CMD ["procrastinate", "--app=konfirm_workers.app.app", "worker"]
+CMD ["python", "-m", "konfirm_workers.lancer"]

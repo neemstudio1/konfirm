@@ -44,9 +44,26 @@ class _SansArguments(logging.Filter):
 _FILTRE = _SansArguments()
 
 
+def _de_procrastinate(nom: str) -> bool:
+    return nom == "procrastinate" or nom.startswith("procrastinate.")
+
+
 def masquer_arguments_des_taches() -> None:
-    """Sur tous les journaux de Procrastinate (créés à l'import de ses modules)."""
-    noms = [n for n in logging.root.manager.loggerDict if n.startswith("procrastinate")]
+    """Sur tous les journaux de Procrastinate : ceux qui existent déjà, et ceux qu'il crée plus
+    tard (le worker crée « procrastinate.worker.<nom> » au démarrage, après l'import de l'app)."""
+    base = logging.getLoggerClass()
+    if not getattr(base, "masque_les_taches", False):
+
+        class _Journal(base):  # type: ignore[valid-type, misc]
+            masque_les_taches = True
+
+            def __init__(self, name: str, level: int = logging.NOTSET) -> None:
+                super().__init__(name, level)
+                if _de_procrastinate(name):
+                    self.addFilter(_FILTRE)
+
+        logging.setLoggerClass(_Journal)
+    noms = [n for n in logging.root.manager.loggerDict if _de_procrastinate(n)]
     for nom in {"procrastinate", *noms}:
         journal = logging.getLogger(nom)
         if _FILTRE not in journal.filters:
@@ -61,5 +78,6 @@ def creer_file(url_bd: str, max_connexions: int = 4) -> procrastinate.App:
             configure=choisir_schema,
             min_size=1,
             max_size=max_connexions,
+            # Procrastinate vérifie déjà chaque connexion avant usage (check_connection).
         )
     )
