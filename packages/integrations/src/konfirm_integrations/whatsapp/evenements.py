@@ -120,6 +120,10 @@ def _message(p: dict[str, Any]) -> MessageRecu | None:
     de = p.get("from")
     if not isinstance(de, str) or not p.get("id") or p.get("fromMe"):
         return None
+    # Groupes, statuts (stories), chaînes, diffusions : jamais un client. Écartés dès l'arrivée,
+    # pour que leur contenu ne soit même pas mis en file.
+    if not est_discussion_privee(de):
+        return None
     texte = p.get("body") if isinstance(p.get("body"), str) else None
     media = _dict(p.get("media"))
     media_type = media.get("mimetype") if isinstance(media.get("mimetype"), str) else None
