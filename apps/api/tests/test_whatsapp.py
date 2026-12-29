@@ -118,6 +118,11 @@ def test_webhook_signature_fausse_401_et_rien_en_file(env: Env) -> None:
         == 200
     )
     assert len(env.deposees) == 1
+    # groupes, statuts (stories), chaînes : acceptés mais jamais mis en file (ni leur contenu)
+    for ailleurs in ("120363000000000000@g.us", "status@broadcast", "1203630000@newsletter"):
+        autre = {**message, "payload": {**message["payload"], "from": ailleurs}}
+        assert env.webhook(autre).status_code == 200
+    assert len(env.deposees) == 1
 
 
 def test_connecter_un_numero_par_qr(env: Env, proprio: Any, kola: Any) -> None:

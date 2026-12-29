@@ -22,3 +22,13 @@ def test_arguments_des_taches_masques(caplog: pytest.LogCaptureFixture) -> None:
     assert lignes[0] == "Job recevoir_whatsapp[3](…) ended with status: Error"
     assert "2250707123456" not in str(caplog.records[0].__dict__)
     assert lignes[1] == "garde (ceci)[1](tel)"  # les autres journaux ne sont pas touchés
+
+
+def test_journal_cree_apres_coup_masque(caplog: pytest.LogCaptureFixture) -> None:
+    # Le worker crée « procrastinate.worker.<nom> » au démarrage, après l'import de l'app.
+    masquer_arguments_des_taches()
+    with caplog.at_level(logging.INFO):
+        logging.getLogger("procrastinate.worker").getChild("essai-tardif").info(
+            "Starting job %s", "recevoir_whatsapp[4](evenement={'me': '237690000025@c.us'})"
+        )
+    assert caplog.records[0].getMessage() == "Starting job recevoir_whatsapp[4](…)"

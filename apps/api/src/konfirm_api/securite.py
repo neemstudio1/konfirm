@@ -128,6 +128,9 @@ def creer_pool(url: str) -> AsyncConnectionPool[Connexion]:
         open=False,
         connection_class=AsyncConnection[DictRow],
         kwargs={"row_factory": dict_row},
+        # Après une coupure réseau (PC en veille), une connexion morte est remplacée au lieu de
+        # renvoyer une erreur 500.
+        check=AsyncConnectionPool.check_connection,
     )
 
 
