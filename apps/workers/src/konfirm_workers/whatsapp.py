@@ -8,18 +8,21 @@
   4. pn inconnu : aucun client créé, le message attend (nouvel essai plus tard) et une alerte
      est levée. Un @lid n'est jamais pris pour un numéro de téléphone.
   Le message rejoint la conversation du client sur ce numéro, rattachée à sa commande en cours.
-- Changement d'état de session : WORKING = connecté ; FAILED ou STOPPED = déconnecté (alerte si
-  le numéro était connecté) ; PASSKEY_REQUIRED est compté dans le journal d'audit.
+- Changement d'état de session : WORKING = connecté (la chauffe démarre à la 1re connexion) ;
+  FAILED ou STOPPED = déconnecté (alerte si le numéro était connecté ; FAILED = arrêt immédiat) ;
+  PASSKEY_REQUIRED est compté dans le journal d'audit. Les limites de WhatsApp qui l'accompagnent
+  (messageCapping, reachoutTimelock) deviennent des arrêts (J09, voir envoi.py).
+- Coches (message.ack) : livré, lu (règles 47 et 48).
 
 Les alertes sont écrites dans journal_audit (acteur « systeme ») ; la cloche les lira (J29).
 Jamais de téléphone complet ni de contenu de message dans les journaux.
 """
 
-import json
 import logging
 import mimetypes
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -27,8 +30,13 @@ import httpx
 import psycopg
 from konfirm_api.config import Config
 from konfirm_integrations.stockage import EchecStockage, Stockage
-from konfirm_integrations.telephone import masquer
-from konfirm_integrations.whatsapp import ChangementStatut, MessageRecu, Refus, lire_evenement
+from konfirm_integrations.whatsapp import (
+    AccuseReception,
+    ChangementStatut,
+    MessageRecu,
+    Refus,
+    lire_evenement,
+)
 from konfirm_integrations.whatsapp.evenements import (
     EtatSession,
     est_discussion_privee,
@@ -37,6 +45,8 @@ from konfirm_integrations.whatsapp.evenements import (
 )
 from konfirm_integrations.whatsapp.waha import EchecWaha, Fichier, Waha
 from psycopg.rows import DictRow, dict_row
+
+from konfirm_workers import envoi
 
 journal = logging.getLogger("konfirm.whatsapp")
 
@@ -121,22 +131,16 @@ async def recevoir(
         case ChangementStatut() as changement:
             await _changer_statut(cx, waha, numero, changement)
             return Bilan("statut")
+        case AccuseReception() as accuse:
+            await envoi.noter_accuse(cx, numero["id"], accuse.id, accuse.ack)
+            return Bilan("accuse")
         case MessageRecu() as message:
             return await _ranger(cx, waha, depot, numero, message, tentative, fichier)
         case _:
             return Bilan("ignore")
 
 
-async def alerter(
-    cx: Connexion, numero: dict[str, Any], action: str, details: dict[str, Any] | None = None
-) -> None:
-    """Une alerte pour la cloche (J29) : journal d'audit, acteur système."""
-    await cx.execute(
-        "insert into journal_audit (organisation_id, acteur, action, objet_type, objet_id, apres)"
-        " values (%s, 'systeme', %s, 'numero_whatsapp', %s, %s)",
-        (numero["organisation_id"], action, numero["id"], json.dumps(details or {})),
-    )
-    journal.warning("alerte %s pour le numéro %s", action, masquer(numero["numero"]))
+alerter = envoi.alerter  # une alerte pour la cloche (J29) : journal d'audit, acteur système
 
 
 # --- État de la session -----------------------------------------------------------------------
@@ -158,8 +162,10 @@ async def _changer_statut(
                     await alerter(cx, numero, "whatsapp_mauvais_numero")
                     couper = True
                 else:
+                    # La chauffe commence à la première connexion (âge du numéro, J09).
                     await cx.execute(
                         "update numeros_whatsapp set connecte_le = now(),"
+                        " chauffe_depuis = coalesce(chauffe_depuis, now()),"
                         " statut = case when statut = 'pause' then 'pause' else 'connecte' end"
                         " where id = %s",
                         (numero["id"],),
@@ -171,11 +177,16 @@ async def _changer_statut(
                     "update numeros_whatsapp set statut = 'deconnecte' where id = %s",
                     (numero["id"],),
                 )
+                if changement.statut == "FAILED":  # J09 : arrêt immédiat, intervention manuelle
+                    await envoi.arreter_session_en_echec(cx, numero, datetime.now(UTC))
             case "PASSKEY_REQUIRED" | "PASSKEY_CONFIRMATION_REQUIRED":
                 # À signer sur web.whatsapp.com : on compte les connexions qui bloquent ici.
                 await alerter(cx, numero, "whatsapp_passkey", {"etat": changement.statut})
             case _:
                 pass
+        # Plafonnement et blocage des nouveaux contacts (463 / 475), sans redémarrer la session.
+        if changement.limites is not None and not couper:
+            await envoi.appliquer_limites(cx, numero, changement.limites, datetime.now(UTC))
     if couper and waha is not None:
         try:
             await waha.deconnecter(numero["session_waha"])

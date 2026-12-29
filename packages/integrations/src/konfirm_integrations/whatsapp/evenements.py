@@ -83,15 +83,34 @@ class MessageRecu:
 
 
 @dataclass(frozen=True)
+class Limites:
+    """Ce que WhatsApp impose au numéro (fiche J09), lu dans session.status ou chez WAHA."""
+
+    capping: str | None = None  # NONE, FIRST_WARNING, SECOND_WARNING, CAPPED…
+    fin_cycle: datetime | None = None  # cycleEnd : fin du plafonnement
+    verrou_actif: bool = False  # reachoutTimelock (erreur 463) : nouveaux contacts bloqués
+    fin_verrou: datetime | None = None  # timeEnforcementEnds
+
+
+@dataclass(frozen=True)
 class ChangementStatut:
     statut: str
     moi: str | None
+    limites: Limites | None = None
+
+
+@dataclass(frozen=True)
+class AccuseReception:
+    """Une coche de plus sur un message qu'on a envoyé (message.ack)."""
+
+    id: str
+    ack: int  # -1 erreur, 0 en attente, 1 serveur, 2 livré (2 coches), 3 lu, 4 écouté
 
 
 @dataclass(frozen=True)
 class Evenement:
     session: str
-    contenu: MessageRecu | ChangementStatut | None  # None : événement ignoré
+    contenu: MessageRecu | ChangementStatut | AccuseReception | None  # None : ignoré
 
 
 def _date(valeur: Any) -> datetime:
@@ -151,6 +170,31 @@ def _message(p: dict[str, Any]) -> MessageRecu | None:
     )
 
 
+def _date_ou_rien(valeur: Any) -> datetime | None:
+    return _date(valeur) if isinstance(valeur, int | float) and valeur > 0 else None
+
+
+def lire_limites(donnees: dict[str, Any]) -> Limites | None:
+    """messageCapping et reachoutTimelock, où que WAHA les mette (événement ou session)."""
+    capping, verrou = _dict(donnees.get("messageCapping")), _dict(donnees.get("reachoutTimelock"))
+    if not capping and not verrou:
+        return None
+    statut = capping.get("cappingStatus")
+    return Limites(
+        capping=statut if isinstance(statut, str) else None,
+        fin_cycle=_date_ou_rien(capping.get("cycleEnd")),
+        verrou_actif=verrou.get("isActive") is True,
+        fin_verrou=_date_ou_rien(verrou.get("timeEnforcementEnds")),
+    )
+
+
+def _accuse(p: dict[str, Any]) -> AccuseReception | None:
+    ident, ack = p.get("id"), p.get("ack")
+    if not p.get("fromMe") or not isinstance(ident, str) or not ident or not isinstance(ack, int):
+        return None
+    return AccuseReception(ident, ack)
+
+
 def lire_evenement(donnees: dict[str, Any]) -> Evenement:
     session = donnees.get("session")
     if not isinstance(session, str) or not session:
@@ -161,6 +205,9 @@ def lire_evenement(donnees: dict[str, Any]) -> Evenement:
             return Evenement(session, _message(payload))
         case "session.status" if isinstance(payload.get("status"), str):
             adresse = moi.get("id") if isinstance(moi.get("id"), str) else None
-            return Evenement(session, ChangementStatut(payload["status"], adresse))
+            limites = lire_limites(_dict(payload.get("data"))) or lire_limites(moi)
+            return Evenement(session, ChangementStatut(payload["status"], adresse, limites))
+        case "message.ack":
+            return Evenement(session, _accuse(payload))
         case _:
             return Evenement(session, None)

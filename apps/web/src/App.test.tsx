@@ -181,6 +181,18 @@ REPONSES['/whatsapp/numeros'] = {
       sante: 100,
       connecte_le: null,
       envoyes_aujourdhui: 0,
+      en_file: 3,
+      envoi: {
+        age_jours: 5,
+        palier: 1,
+        palier_max: 5,
+        prochain_palier_le: '2027-01-07T10:00:00Z',
+        nouveaux_24h: 2,
+        nouveaux_max: 5,
+        envoyes_max: 30,
+        par_heure_max: 5,
+        restriction: { id: 'r1', type: 'arret', motif: 'erreur_401', fin: null },
+      },
     },
   ],
   boutiques: [
@@ -338,6 +350,11 @@ describe('whatsapp', () => {
     expect(await screen.findByText('Kola · Côte d’Ivoire')).toBeTruthy()
     expect(screen.getByText('Déconnecté')).toBeTruthy()
     expect(screen.getByText(/Kola, Lumio : leurs commandes attendent/)).toBeTruthy()
+    // J09 : santé d'envoi calculée par l'API, et l'arrêt « jusqu'à intervention »
+    expect(screen.getByText('palier 1 / 5')).toBeTruthy()
+    expect(screen.getByText('2 / 5')).toBeTruthy()
+    expect(screen.getByText(/WhatsApp a refusé l’envoi \(erreur 401\)/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Relancer les envois/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Connecter un numéro/ }))
     fireEvent.click(await screen.findByRole('button', { name: /Scanner un QR code/ }))
     expect(screen.getByLabelText('Boutique')).toBeTruthy()
@@ -349,6 +366,7 @@ describe('whatsapp', () => {
     expect(await screen.findByText('Kola · Côte d’Ivoire')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Connecter un numéro/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Reconnecter/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Relancer les envois/ })).toBeNull()
   })
 })
 

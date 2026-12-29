@@ -398,7 +398,7 @@ create table liste_attente (
 );
 
 -- =====================================================================
--- 5. WHATSAPP, AGENT ET RELANCES (11)
+-- 5. WHATSAPP, AGENT ET RELANCES (12)
 -- =====================================================================
 create table numeros_whatsapp (                          -- J08 : un numéro appartient à une boutique
   id uuid primary key default gen_random_uuid(),
@@ -413,7 +413,10 @@ create table numeros_whatsapp (                          -- J08 : un numéro app
   sante smallint not null default 100,
   session_waha text unique,                                -- nom de la session WAHA (mode qr)
   ref_cloud text,                                          -- phone_number_id (mode cloud, V2)
-  connecte_le timestamptz,
+  connecte_le timestamptz,                                 -- dernière connexion
+  chauffe_depuis timestamptz,                              -- J09 : âge du numéro (règles 1-3), remis à zéro règle 55
+  palier smallint not null default 0,                      -- J09 : palier de chauffe atteint (0 à 5)
+  palier_le timestamptz,                                   -- J09 : dernier changement de palier (règles 5 et 20)
   unique (boutique_id, numero)
 );
 create table conversations (                             -- J08 : organisation retrouvée par le numéro
@@ -435,20 +438,28 @@ create table messages (                                  -- J08 : organisation r
   boutons text[],
   transcription text,
   latitude numeric(9,6), longitude numeric(9,6),
-  statut_envoi text,                                       -- en_file | envoye | lu | echec
+  statut_envoi text,                                       -- en_file | envoye | livre | lu | echec (J09 : + livre)
   ref_externe text,                                        -- id du message chez WAHA
   cle_idempotence text unique,                             -- reçu : waha:<session>:<id du message>
-  cree_le timestamptz not null default now()
+  cree_le timestamptz not null default now(),
+  envoye_le timestamptz                                    -- J09 : heure réelle d'envoi (quotas, cadence)
 );
-create table file_envoi (
+create table file_envoi (                                -- J09 : numéro et organisation retrouvés par le message
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  message_id uuid not null references messages(id) on delete cascade,
-  numero_id uuid not null references numeros_whatsapp(id),
-  envoyer_apres timestamptz not null,
+  message_id uuid not null unique references messages(id) on delete cascade,
+  envoyer_apres timestamptz not null,                      -- heure prévue (cadence, 8 h-21 h heure du client)
   essais int not null default 0,
-  verrou_jusqua timestamptz,
-  derniere_erreur text
+  verrou_jusqua timestamptz,                               -- pris par un worker
+  derniere_erreur text                                     -- sans téléphone ni secret
+);
+create table restrictions_numero (                       -- J09 : journal des arrêts d'un numéro (règles 51-55, WAHA)
+  id uuid primary key default gen_random_uuid(),
+  numero_id uuid not null references numeros_whatsapp(id) on delete cascade,
+  type text not null,                                      -- ralentir | repos | reprise | retrait | sans_nouveaux | arret | pause
+  motif text not null,                                     -- regle_46…regle_50, erreur_401, erreur_463, capping…
+  debut timestamptz not null default now(),
+  fin timestamptz,                                         -- vide : jusqu'à intervention (règle 51)
+  leve_le timestamptz                                      -- levée à la main avant la fin
 );
 create table reglages_agent (
   organisation_id uuid primary key references organisations(id) on delete cascade,
@@ -496,12 +507,12 @@ create table relances_planifiees (
   annulee_le timestamptz,
   unique (commande_id, scenario_id, etape)                 -- jamais deux fois
 );
-create table modeles_message (
+create table modeles_message (                           -- J09 : variantes, jamais 2 textes identiques en 24 h
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references organisations(id) on delete cascade,
   langue text not null default 'fr',
-  usage text not null,
-  texte text not null,
+  usage text not null,                                     -- premier_contact | relance | cloture…
+  texte text not null,                                     -- 400 caractères au plus (règle 28)
   approuve_meta boolean not null default false,
   nom_meta text
 );

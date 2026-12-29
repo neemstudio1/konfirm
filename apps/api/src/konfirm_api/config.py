@@ -35,6 +35,8 @@ class Config(BaseSettings):
     waha_api_key: SecretStr | None = None
     waha_hmac_key: SecretStr | None = None
     url_interne_api: str = "http://api:8000"
+    # Interrupteur des envois WhatsApp (J09) : tant qu'il est à false, rien ne part.
+    envoi_whatsapp_actif: bool = False
     # Dépôt des fichiers reçus (vocaux, photos) dans Supabase Storage : worker seul.
     supabase_service_role_key: SecretStr | None = None
 

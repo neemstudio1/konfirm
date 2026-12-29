@@ -1,11 +1,17 @@
 """Worker : exécute les tâches de la file Procrastinate (schéma Postgres « taches »)."""
 
+import asyncio
+import contextlib
 import sys
+from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 import procrastinate
+import psycopg
 from konfirm_api.config import lire_config
 from konfirm_api.file import (
+    ENVOYER_WHATSAPP,
     IMPORTER_HISTORIQUE,
     INGERER_COMMANDE,
     RECEVOIR_WHATSAPP,
@@ -14,8 +20,10 @@ from konfirm_api.file import (
 from konfirm_api.surveillance import demarrer_sentry
 from konfirm_integrations.chiffrement import Coffre
 from konfirm_integrations.shopify.oauth import Appli
+from konfirm_integrations.whatsapp.waha import Waha
+from psycopg.rows import dict_row
 
-from konfirm_workers import historique, ingestion, whatsapp
+from konfirm_workers import envoi, historique, ingestion, whatsapp
 
 config = lire_config()
 if config.database_url is None:
@@ -90,3 +98,69 @@ async def recevoir_whatsapp(
 async def importer_historique(import_id: str) -> str:
     appli, coffre = _appli_et_coffre()
     return await historique.importer_depuis_file(URL_BD, appli, coffre, import_id)
+
+
+# --- Envoi WhatsApp protégé (J09) ---------------------------------------------------------------
+# Une tâche par numéro, jamais deux en même temps (règle 18 : une conversation à la fois). Elle
+# envoie le message dû, puis se reprogramme à l'heure du suivant. Toutes les minutes, un contrôle
+# relance les numéros qui ont un message dû ; toutes les 15 min, la surveillance (règles 46-55).
+
+
+async def _connexion() -> psycopg.AsyncConnection[Any]:
+    return await psycopg.AsyncConnection.connect(URL_BD, autocommit=True, row_factory=dict_row)
+
+
+async def _planifier(numero_id: str, a: datetime | None = None) -> None:
+    # lock : jamais deux envois du même numéro en même temps ; queueing_lock : une seule tâche
+    # en attente par numéro (si elle existe déjà, elle prendra le message à son heure).
+    tache = envoyer_whatsapp.configure(
+        lock=f"envoi:{numero_id}", queueing_lock=f"envoi:{numero_id}", schedule_at=a
+    )
+    with contextlib.suppress(procrastinate.exceptions.AlreadyEnqueued):
+        await tache.defer_async(numero_id=numero_id)
+
+
+@app.task(name=ENVOYER_WHATSAPP)
+async def envoyer_whatsapp(numero_id: str) -> str:
+    if config.waha_api_key is None:
+        return "sans_waha"
+    async with httpx.AsyncClient() as http, await _connexion() as cx:
+        waha = Waha(http, config.waha_url, config.waha_api_key.get_secret_value())
+        resultat = await envoi.envoyer_suivant(
+            cx,
+            waha,
+            numero_id,
+            datetime.now(UTC),
+            actif=config.envoi_whatsapp_actif,
+            dormir=asyncio.sleep,
+        )
+    if config.envoi_whatsapp_actif and resultat.prochain is not None:
+        await _planifier(numero_id, resultat.prochain)
+    return resultat.resultat
+
+
+@app.periodic(cron="* * * * *", periodic_id="relancer_envois")
+@app.task(name="relancer_envois_whatsapp", queueing_lock="relancer_envois_whatsapp")
+async def relancer_envois_whatsapp(timestamp: int) -> int:
+    if not config.envoi_whatsapp_actif:
+        return 0
+    async with await _connexion() as cx:
+        lignes = await (
+            await cx.execute(
+                "select distinct c.numero_id from file_envoi f"
+                " join messages m on m.id = f.message_id"
+                " join conversations c on c.id = m.conversation_id"
+                " where f.envoyer_apres <= now() and (f.verrou_jusqua is null"
+                " or f.verrou_jusqua < now())"
+            )
+        ).fetchall()
+    for ligne in lignes:
+        await _planifier(str(ligne["numero_id"]))
+    return len(lignes)
+
+
+@app.periodic(cron="*/15 * * * *", periodic_id="surveiller_numeros")
+@app.task(name="surveiller_numeros_whatsapp", queueing_lock="surveiller_numeros_whatsapp")
+async def surveiller_numeros_whatsapp(timestamp: int) -> dict[str, int]:
+    async with await _connexion() as cx:
+        return await envoi.surveiller(cx, datetime.now(UTC))

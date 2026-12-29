@@ -235,7 +235,8 @@ def test_vocal_et_position(env: Env) -> None:
 def test_numero_deconnecte_passe_deconnecte_et_alerte(env: Env) -> None:
     assert env.recevoir(env.statut("FAILED")).resultat == "statut"
     assert env.lignes("select statut from numeros_whatsapp") == [{"statut": "deconnecte"}]
-    assert env.alertes() == ["whatsapp_deconnecte"]
+    # J09 : FAILED = arrêt immédiat, jusqu'à une intervention
+    assert env.alertes() == ["whatsapp_deconnecte", "whatsapp_arret"]
     # reconnecté : connecté de nouveau, sans alerte de plus
     assert env.recevoir(env.statut("WORKING", "2250700000099@c.us")).resultat == "statut"
     n = env.lignes("select statut, connecte_le from numeros_whatsapp")[0]
@@ -244,7 +245,7 @@ def test_numero_deconnecte_passe_deconnecte_et_alerte(env: Env) -> None:
     with psycopg.connect(env.url, autocommit=True) as cx:
         cx.execute("update numeros_whatsapp set statut = 'en_attente'")
     env.recevoir(env.statut("STOPPED"))
-    assert env.alertes() == ["whatsapp_deconnecte"]
+    assert env.alertes() == ["whatsapp_deconnecte", "whatsapp_arret"]
 
 
 def test_mauvais_numero_scanne_coupe_tout_de_suite(env: Env) -> None:

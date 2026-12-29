@@ -5,6 +5,9 @@
 - GET /whatsapp/numeros/{id}/connexion : où en est la connexion (QR à scanner, connecté, échec,
   passkey) ; le navigateur la relit toutes les quelques secondes pendant le scan.
 - POST …/reconnecter, …/deconnecter ; PATCH /whatsapp/numeros/{id} (nom, limites, pause).
+- J09 : la liste donne la santé d'envoi de chaque numéro (palier de chauffe, quotas du jour, arrêt
+  en cours) ; POST …/restrictions/{id}/lever lève à la main un arrêt « jusqu'à intervention »
+  (règle 51), et seulement celui-là : les autres se lèvent seuls à leur date.
 - POST /webhooks/waha (publique, appelée par WAHA dans le même Docker) : signature HMAC vérifiée
   sur le corps brut, puis mise en file ; le worker dédoublonne et range le message.
 
@@ -14,6 +17,7 @@ Jamais de téléphone complet, de clé ni de QR dans les journaux.
 import json
 import logging
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -23,10 +27,19 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from konfirm_db.droits import Droit
 from konfirm_integrations.telephone import masquer, normaliser
 from konfirm_integrations.whatsapp import Refus, lire_evenement, verifier_signature
+from konfirm_integrations.whatsapp import reglages as R
+from konfirm_integrations.whatsapp.anti_blocage import (
+    Numero,
+    nouvelles_24h,
+    palier_de_l_age,
+    palier_effectif,
+    quotas,
+)
 from konfirm_integrations.whatsapp.waha import EchecWaha, Waha
 from pydantic import BaseModel, Field, model_validator
 
 from konfirm_api.config import lire_config
+from konfirm_api.etat_numeros import etat_numero
 from konfirm_api.file import RECEVOIR_WHATSAPP
 from konfirm_api.routes.shopify import Deposer, deposer
 from konfirm_api.securite import Connexion, Membre, bd, exige_droit, journaliser
@@ -92,35 +105,86 @@ async def _numero(cx: Connexion, membre: Membre, numero_id: UUID) -> dict[str, A
     return ligne
 
 
+def _metadonnees(membre: Membre, n: dict[str, Any]) -> dict[str, str]:
+    return {
+        "organisation_id": str(membre.organisation_id),
+        "boutique_id": str(n["boutique_id"]),
+        "numero_id": str(n["id"]),
+    }
+
+
 async def _creer_session(waha: Waha, membre: Membre, n: dict[str, Any]) -> None:
-    await waha.creer_session(
-        n["session_waha"],
-        {
-            "organisation_id": str(membre.organisation_id),
-            "boutique_id": str(n["boutique_id"]),
-            "numero_id": str(n["id"]),
-        },
-        adresse_webhook(),
-    )
+    await waha.creer_session(n["session_waha"], _metadonnees(membre, n), adresse_webhook())
 
 
 # --- Lecture ----------------------------------------------------------------------------------
 
 
+# Du plus grave au moins grave : l'arrêt affiché sur la carte du numéro.
+GRAVITE = ("arret", "retrait", "repos", "sans_nouveaux", "ralentir", "reprise")
+
+
+def _sante_envoi(n: dict[str, Any], etat: Numero, maintenant: datetime) -> dict[str, Any]:
+    """Ce que l'écran montre de la protection anti-blocage (calculé, jamais stocké)."""
+    q = quotas(etat, maintenant)
+    palier = palier_effectif(etat, maintenant)
+    age = palier_de_l_age(etat.chauffe_depuis, maintenant)
+    prochain = None
+    if etat.chauffe_depuis is not None and age + 1 < len(R.AGE_DES_PALIERS_JOURS):
+        prochain = etat.chauffe_depuis + timedelta(days=R.AGE_DES_PALIERS_JOURS[age + 1])
+    en_cours = sorted(
+        (r for r in etat.restrictions if r.active(maintenant) and r.type in GRAVITE),
+        key=lambda r: GRAVITE.index(r.type),
+    )
+    restriction = None
+    if en_cours:
+        r = en_cours[0]
+        ligne = next(x for x in n["restrictions"] if x["debut"] == r.debut and x["type"] == r.type)
+        restriction = {"id": str(ligne["id"]), "type": r.type, "motif": r.motif, "fin": r.fin}
+    return {
+        "age_jours": (maintenant - etat.chauffe_depuis).days if etat.chauffe_depuis else None,
+        "palier": palier,
+        "palier_max": len(R.AGE_DES_PALIERS_JOURS) - 1,
+        "prochain_palier_le": prochain,
+        "nouveaux_24h": nouvelles_24h(etat, maintenant),
+        "nouveaux_max": q.nouvelles_jour,
+        "envoyes_max": q.messages_jour,
+        "par_heure_max": q.messages_heure,
+        "restriction": restriction,
+    }
+
+
 @routeur.get("/numeros")
 async def numeros(membre: Voir, cx: BdD) -> dict[str, Any]:
+    maintenant = datetime.now(UTC)
     liste = await (
         await cx.execute(
             "select n.id, n.boutique_id, b.nom as boutique, n.libelle, n.numero, n.mode::text,"
             " n.statut, n.plafond_jour, n.delai_min_s, n.delai_max_s, n.sante, n.connecte_le,"
+            " n.chauffe_depuis, n.palier, n.palier_le,"
             " (select count(*) from messages m join conversations c on c.id = m.conversation_id"
             "   where c.numero_id = n.id and m.auteur <> 'client'"
-            "   and m.cree_le >= date_trunc('day', now())) as envoyes_aujourdhui"
+            "   and m.envoye_le > %s) as envoyes_aujourdhui,"
+            " (select count(*) from file_envoi f join messages m on m.id = f.message_id"
+            "   join conversations c on c.id = m.conversation_id where c.numero_id = n.id)"
+            "   as en_file"
             " from numeros_whatsapp n join boutiques b on b.id = n.boutique_id"
             " where b.organisation_id = %s order by b.nom, n.libelle",
-            (membre.organisation_id,),
+            (maintenant - timedelta(hours=24), membre.organisation_id),
         )
     ).fetchall()
+    for n in liste:
+        n["restrictions"] = await (
+            await cx.execute(
+                "select id, type, debut from restrictions_numero where numero_id = %s"
+                " and leve_le is null and (fin is null or fin > %s)",
+                (n["id"], maintenant),
+            )
+        ).fetchall()
+        etat = await etat_numero(cx, n, maintenant)
+        n["envoi"] = _sante_envoi(n, etat, maintenant)
+        for colonne in ("restrictions", "chauffe_depuis", "palier", "palier_le"):
+            del n[colonne]
     boutiques = await (
         await cx.execute(
             "select b.id, b.nom, count(n.id) filter (where n.statut = 'connecte') as connectes"
@@ -238,7 +302,12 @@ async def reconnecter(numero_id: UUID, membre: Gerer, cx: BdD, waha: WahaD) -> d
     """« Recommencer » : nouvelle série de QR codes (après un échec ou une déconnexion)."""
     n = await _numero(cx, membre, numero_id)
     try:
-        if not await waha.relancer(n["session_waha"]):
+        # J09 : la session reçoit aussi les coches (message.ack) ; la reconnexion la redémarre
+        # de toute façon, c'est le bon moment pour remettre son webhook à jour.
+        existe = await waha.actualiser_webhook(
+            n["session_waha"], _metadonnees(membre, n), adresse_webhook()
+        )
+        if not existe or not await waha.relancer(n["session_waha"]):
             await _creer_session(waha, membre, n)
     except EchecWaha as e:
         journal.error("reconnexion impossible : %s", e)
@@ -259,6 +328,37 @@ async def deconnecter(numero_id: UUID, membre: Gerer, cx: BdD, waha: WahaD) -> d
     await cx.execute("update numeros_whatsapp set statut = 'deconnecte' where id = %s", (n["id"],))
     await journaliser(cx, membre, "deconnecter_whatsapp", "numero_whatsapp", n["id"])
     return {"etat": "deconnecte"}
+
+
+@routeur.post("/numeros/{numero_id}/restrictions/{restriction_id}/lever")
+async def lever(numero_id: UUID, restriction_id: UUID, membre: Gerer, cx: BdD) -> dict[str, str]:
+    """Règle 51 : après un arrêt « jusqu'à intervention », tu vérifies le numéro, puis tu le
+    relances ici. Les autres arrêts (ralentir, repos, 463, 475…) se lèvent seuls à leur date."""
+    n = await _numero(cx, membre, numero_id)
+    r = await (
+        await cx.execute(
+            "select id, type, fin, leve_le from restrictions_numero"
+            " where id = %s and numero_id = %s",
+            (restriction_id, n["id"]),
+        )
+    ).fetchone()
+    if r is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Arrêt introuvable")
+    if r["leve_le"] is not None:
+        return {"etat": "deja_leve"}
+    if r["type"] != "arret" or r["fin"] is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Cet arrêt protège le numéro et se lève tout seul à sa date de fin",
+        )
+    await cx.execute(
+        "update restrictions_numero set leve_le = now() where id = %s", (restriction_id,)
+    )
+    await journaliser(
+        cx, membre, "lever_arret_whatsapp", "numero_whatsapp", n["id"],
+        apres={"restriction_id": str(restriction_id)},
+    )  # fmt: skip
+    return {"etat": "leve"}
 
 
 class Reglages(BaseModel):

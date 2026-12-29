@@ -171,10 +171,52 @@ VUES["j08"] = {
     ],
 }
 
+VUES["j09"] = {
+    "fichier": "konfirm-j09-tables.png",
+    "titre": "J09 · Protection anti-blocage et file d'envoi WhatsApp (diagramme de classes)",
+    "sous_titre": "Validé le 29 décembre 2026 · les tables grises étaient déjà validées",
+    "taille": (2900, 2200),
+    "tables": {
+        "organisations": {"xy": (60, 130), **VALIDEE, "stereotype": "déjà validée (J03)", "colonnes": ["id", "nom"]},
+        "modeles_message": {"xy": (60, 520)},
+        "numeros_whatsapp": {"xy": (760, 130), "stereotype": "entity · J08 · mise à jour : chauffe_depuis, palier, palier_le"},
+        "restrictions_numero": {"xy": (760, 800)},
+        "conversations": {"xy": (1700, 130), **VALIDEE, "stereotype": "déjà validée (J08)", "colonnes": ["id", "client_id", "numero_id", "commande_id"]},
+        "clients": {"xy": (2400, 130), **VALIDEE, "stereotype": "déjà validée (J05) · numéro du client", "colonnes": ["id", "boutique_id", "telephone", "wa_lid"]},
+        "messages": {
+            "xy": (1700, 560),
+            "stereotype": "entity · J08 · mise à jour : envoye_le, statut livre",
+            "colonnes": ["id", "conversation_id", "auteur", "contenu", "statut_envoi", "cle_idempotence", "cree_le", "envoye_le"],
+        },
+        "file_envoi": {"xy": (1700, 1160)},
+    },
+    "liens": [
+        ("org_modeles", "b", "h", {"x": 160}),
+        ("numeros_conversations", "d", "g", {"y": 200}),
+        ("clients_conversations", "g", "d", {"y": 200}),
+        ("conversations_messages", "b", "h", {"x": 1800}),
+        ("messages_file", "b", "h", {"x": 1800}),
+        ("numeros_restrictions", "b", "h", {"x": 860}),
+    ],
+    "legende": (60, 1330),
+    "regles": [
+        "Une conversation a deux bouts : le numéro du client (clients.telephone ou wa_lid) et un de tes numéros (numeros_whatsapp). numeros_whatsapp ne contient que tes numéros connectés par QR.",
+        "restrictions_numero n'est pas la liste des règles : c'est le journal de ce qui est arrivé à un numéro (une ligne = un arrêt, une date de début, une date de fin).",
+        "Toutes les valeurs du PDF sont dans un seul fichier de réglages (code Python), pas dans la base : c'est lui que tu compares au PDF.",
+        "file_envoi : pas d'organisation_id ni de numero_id ; le message les donne (message → conversation → numéro → boutique). Un client garde ainsi toujours le même numéro (règle 10).",
+        "Clé d'idempotence : messages.cle_idempotence (J08), unique ; une seule ligne de file par message (message_id unique).",
+        "Un numéro n'envoie qu'à une conversation à la fois (règle 18) : verrou par numéro au moment de l'envoi.",
+        "Quotas par jour et par heure, cadence, 6 h d'envoi, pauses : calculés à partir de messages.envoye_le, jamais stockés.",
+        "Âge du numéro : chauffe_depuis (connecte_le change à chaque reconnexion). Palier : 1 par jour au plus (règle 5), un cran de moins après 72 h sans activité (règle 20).",
+        "restrictions_numero : l'historique des arrêts (ralentir 24 h, repos 48 h, reprise 50 % 3 jours, retrait 7 jours, 463 et 475 : plus de nouveaux clients jusqu'à la date donnée par WhatsApp).",
+        "RLS : file_envoi par le message, restrictions_numero par le numéro, modeles_message par organisation_id. Le navigateur lit ; seul le worker écrit.",
+    ],
+}
+
 VUES["base"] = {
     "fichier": "konfirm-base-complete.png",
     "titre": "Base complète (diagramme de classes)",
-    "sous_titre": "J03 à J08 validées · 27 décembre 2026",
+    "sous_titre": "J03 à J09 validées · 29 décembre 2026",
     "taille": (4600, 3120),
     "tables": {
         "organisations": {"xy": (60, 470)},
@@ -208,6 +250,9 @@ VUES["base"] = {
         "numeros_whatsapp": {"xy": (3300, 160), "stereotype": "entity · J08"},
         "conversations": {"xy": (3300, 940), "stereotype": "entity · J08"},
         "messages": {"xy": (3980, 940), "stereotype": "entity · J08"},
+        "restrictions_numero": {"xy": (3980, 160), "stereotype": "entity · J09"},
+        "file_envoi": {"xy": (3980, 1560), "stereotype": "entity · J09"},
+        "modeles_message": {"xy": (300, 2780), "stereotype": "entity · J09"},
     },
     "liens": [
         ("org_boutiques", "d", "g", {"fd": 0.3}),
@@ -248,6 +293,9 @@ VUES["base"] = {
         ("commandes_conversations", "d", "h", {"fd": 0.4, "fv": 0.2}),
         ("clients_conversations", "d", "g", {"y": 975}),
         ("conversations_messages", "d", "g", {"y": 1000}),
+        ("numeros_restrictions", "d", "g", {"y": 230}),
+        ("messages_file", "b", "h", {"x": 4080}),
+        ("org_modeles", "g", "g", {"fd": 0.9, "via": 30, "fv": 0.5}),
     ],
     "legende": (3520, 2330),
     "regles": [
@@ -259,5 +307,6 @@ VUES["base"] = {
         "Liste noire : par numéro, pour toute l'organisation ; le score du client se calcule, il n'est pas stocké.",
         "Commande : jamais supprimée ; chaque changement de statut écrit historique_statuts (qui, quand, motif).",
         "WhatsApp (J08) : un numéro appartient à une seule boutique ; une conversation par client et par numéro ; les messages suivent leur conversation.",
+        "Envoi (J09) : une ligne de file par message à envoyer ; les arrêts d'un numéro sont gardés dans restrictions_numero ; les valeurs du PDF vivent dans le code de réglages.",
     ],
 }

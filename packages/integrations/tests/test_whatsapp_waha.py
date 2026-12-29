@@ -8,7 +8,9 @@ import httpx
 import pytest
 from konfirm_integrations.whatsapp import Refus, lire_evenement, verifier_signature
 from konfirm_integrations.whatsapp.evenements import (
+    AccuseReception,
     ChangementStatut,
+    Limites,
     MessageRecu,
     est_discussion_privee,
     est_lid,
@@ -110,7 +112,7 @@ def test_creation_de_session_avec_webhook_signe_et_cle_api() -> None:
     assert corps["config"]["metadata"] == {"numero_id": "n1"}
     crochet = corps["config"]["webhooks"][0]
     assert crochet["url"] == "http://api:8000/x" and crochet["hmac"] == {"key": CLE}
-    assert crochet["events"] == ["message", "session.status"]
+    assert crochet["events"] == ["message", "session.status", "message.ack"]
 
 
 def test_qr_etat_lid_et_fichiers() -> None:
@@ -158,3 +160,107 @@ def test_panne_de_waha_sans_cle_dans_le_message() -> None:
     with pytest.raises(EchecWaha) as erreur:
         asyncio.run(deroule())
     assert "cle-api-secrete" not in str(erreur.value)
+
+
+# --- J09 : signaux de WhatsApp, coches, attitude humaine, erreurs -----------------------------
+
+
+def test_limites_whatsapp_dans_session_status() -> None:
+    donnees = {
+        "status": "WORKING",
+        "data": {
+            "messageCapping": {"cappingStatus": "FIRST_WARNING", "cycleEnd": 1798757999},
+            "reachoutTimelock": {"isActive": True, "timeEnforcementEnds": 1798700000},
+        },
+    }
+    ev = lire_evenement(evenement(donnees, "session.status"))
+    assert isinstance(ev.contenu, ChangementStatut)
+    limites = ev.contenu.limites
+    assert limites is not None
+    assert (limites.capping, limites.verrou_actif) == ("FIRST_WARNING", True)
+    assert limites.fin_cycle is not None and int(limites.fin_cycle.timestamp()) == 1798757999
+    assert limites.fin_verrou is not None and int(limites.fin_verrou.timestamp()) == 1798700000
+    # sans données : pas de limites
+    sans = lire_evenement(evenement({"status": "WORKING", "data": None}, "session.status"))
+    assert isinstance(sans.contenu, ChangementStatut) and sans.contenu.limites is None
+
+
+def test_accuses_de_reception_de_nos_messages() -> None:
+    livre = {"id": "true_123@lid_AAA", "fromMe": True, "ack": 2, "ackName": "DEVICE"}
+    assert lire_evenement(evenement(livre, "message.ack")).contenu == AccuseReception(
+        "true_123@lid_AAA", 2
+    )
+    # les coches des messages du client ne nous regardent pas
+    assert lire_evenement(evenement({**livre, "fromMe": False}, "message.ack")).contenu is None
+
+
+def test_vu_frappe_presence_et_limites() -> None:
+    faux = Faux()
+    appeler(faux, lambda w: w.vu("kabc", "123@lid"))
+    appeler(faux, lambda w: w.ecrire("kabc", "123@lid", True))
+    appeler(faux, lambda w: w.ecrire("kabc", "123@lid", False))
+    appeler(faux, lambda w: w.presence("kabc", True))
+    appeler(faux, lambda w: w.presence("kabc", False))
+    assert [(a[0], a[1], a[3]) for a in faux.appels] == [
+        ("POST", "/api/sendSeen", {"session": "kabc", "chatId": "123@lid"}),
+        ("POST", "/api/startTyping", {"session": "kabc", "chatId": "123@lid"}),
+        ("POST", "/api/stopTyping", {"session": "kabc", "chatId": "123@lid"}),
+        ("POST", "/api/kabc/presence", {"presence": "online"}),
+        ("POST", "/api/kabc/presence", {"presence": "offline"}),
+    ]
+    faux.reponses[("GET", "/api/sessions/kabc/capping")] = httpx.Response(
+        200, json={"cappingStatus": "CAPPED", "cycleEnd": 1798757999}
+    )
+    faux.reponses[("GET", "/api/sessions/kabc/timelock")] = httpx.Response(
+        200, json={"isActive": False, "timeEnforcementEnds": None}
+    )
+    limites = appeler(faux, lambda w: w.limites("kabc"))
+    assert isinstance(limites, Limites)
+    assert (limites.capping, limites.verrou_actif, limites.fin_verrou) == ("CAPPED", False, None)
+
+
+def test_actualiser_le_webhook_d_une_session_existante() -> None:
+    faux = Faux()
+    assert appeler(faux, lambda w: w.actualiser_webhook("kabc", {"n": "1"}, "http://api/x"))
+    methode, chemin, _, corps = faux.appels[0]
+    assert (methode, chemin) == ("PUT", "/api/sessions/kabc")
+    assert "message.ack" in corps["config"]["webhooks"][0]["events"]
+
+
+@pytest.mark.parametrize(
+    ("statut", "corps", "motif"),
+    [
+        (500, '{"exception":{"message":"server returned error 463"}}', "erreur_463"),
+        (500, "failed: server returned error 475", "erreur_475"),
+        (401, '{"message":"Unauthorized"}', "erreur_401"),
+        (403, "forbidden", "erreur_403"),
+        (429, "too many requests", "erreur_429"),
+        (500, "boom", "autre"),
+    ],
+)
+def test_erreurs_d_envoi_classees(statut: int, corps: str, motif: str) -> None:
+    faux = Faux()
+    faux.reponses[("POST", "/api/sendText")] = httpx.Response(statut, text=corps)
+    with pytest.raises(EchecWaha) as erreur:
+        appeler(faux, lambda w: w.envoyer("kabc", "123@lid", "Bonjour"))
+    assert erreur.value.motif == motif
+    assert not erreur.value.incertain
+
+
+def test_envoi_sans_reponse_est_incertain_jamais_renvoye() -> None:
+    def coupe(r: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("plus de réponse", request=r)
+
+    def refuse(r: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refusé", request=r)
+
+    for transport, incertain in ((coupe, True), (refuse, False)):
+
+        async def deroule(t: Any = transport) -> None:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(t)) as http:
+                await Waha(http, "http://waha:3000", "cle", CLE).envoyer("k", "1@lid", "x")
+
+        with pytest.raises(EchecWaha) as erreur:
+            asyncio.run(deroule())
+        assert erreur.value.incertain is incertain
+        assert erreur.value.motif == ("incertain" if incertain else "injoignable")

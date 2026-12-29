@@ -19,6 +19,7 @@ class FauxWaha:
         self.sessions: dict[str, dict[str, Any]] = {}
         self.etats: dict[str, EtatSession] = {}
         self.deconnectes: list[str] = []
+        self.actualisees: list[str] = []
         self.panne = False
 
     async def creer_session(self, session: str, meta: dict[str, str], url: str) -> None:
@@ -44,6 +45,12 @@ class FauxWaha:
     async def deconnecter(self, session: str) -> None:
         self.deconnectes.append(session)
         self.etats[session] = EtatSession("STOPPED", None)
+
+    async def actualiser_webhook(self, session: str, meta: dict[str, str], url: str) -> bool:
+        if session not in self.sessions:
+            return False
+        self.actualisees.append(session)
+        return True
 
 
 class Env:
@@ -157,9 +164,10 @@ def test_connecter_un_numero_par_qr(env: Env, proprio: Any, kola: Any) -> None:
     assert proprio.post(f"/whatsapp/numeros/{numero_id}/deconnecter").status_code == 200
     assert env.lignes("select statut from numeros_whatsapp") == [{"statut": "deconnecte"}]
     assert env.waha.deconnectes == [n["session_waha"]]
-    # « Recommencer » : de nouveaux QR codes
+    # « Recommencer » : de nouveaux QR codes, et le webhook remis à jour (coches, J09)
     assert proprio.post(f"/whatsapp/numeros/{numero_id}/reconnecter").status_code == 200
     assert proprio.get(f"/whatsapp/numeros/{numero_id}/connexion").json()["etat"] == "qr"
+    assert env.waha.actualisees == [n["session_waha"]]
 
 
 def test_mauvais_telephone_scanne_coupe_et_signale(env: Env, proprio: Any, kola: Any) -> None:
@@ -205,3 +213,48 @@ def test_droits_seule_la_direction_connecte_un_numero(
     assert autre.get("/whatsapp/numeros").json() == {"numeros": [], "boutiques": []}
     assert autre.get(f"/whatsapp/numeros/{numero_id}/connexion").status_code == 404
     assert autre.post("/whatsapp/numeros", corps).status_code == 404
+
+
+# --- J09 : santé d'envoi et arrêts ------------------------------------------------------------
+
+
+def test_sante_d_envoi_dans_la_liste_et_lever_un_arret(env: Env, proprio: Any, kola: Any) -> None:
+    corps = {"boutique_id": str(kola), "libelle": "Kola CI", "numero": "0700000099"}
+    numero_id = proprio.post("/whatsapp/numeros", corps).json()["id"]
+    with psycopg.connect(env.api.url_bd, autocommit=True) as cx:  # type: ignore[attr-defined]
+        cx.execute(
+            "update numeros_whatsapp set statut = 'connecte', palier = 1,"
+            " chauffe_depuis = now() - interval '5 days' where id = %s",
+            (numero_id,),
+        )
+        cx.execute(
+            "insert into restrictions_numero (numero_id, type, motif, fin)"
+            " values (%s, 'ralentir', 'regle_46', now() + interval '20 hours')",
+            (numero_id,),
+        )
+        arret = cx.execute(
+            "insert into restrictions_numero (numero_id, type, motif)"
+            " values (%s, 'arret', 'erreur_401') returning id",
+            (numero_id,),
+        ).fetchone()
+        ralenti = cx.execute(
+            "select id from restrictions_numero where type = 'ralentir'"
+        ).fetchone()
+    assert arret is not None and ralenti is not None
+    envoi = proprio.get("/whatsapp/numeros").json()["numeros"][0]["envoi"]
+    assert (envoi["age_jours"], envoi["palier"], envoi["palier_max"]) == (5, 1, 5)
+    # palier 1, ralenti : 5 nouveaux clients et 30 messages par jour, divisés par 2
+    assert (envoi["nouveaux_max"], envoi["envoyes_max"], envoi["nouveaux_24h"]) == (2, 15, 0)
+    assert envoi["restriction"]["type"] == "arret"  # le plus grave d'abord
+    assert envoi["restriction"]["motif"] == "erreur_401" and envoi["restriction"]["fin"] is None
+    assert envoi["prochain_palier_le"] is not None
+    # un arrêt qui se lève seul ne se lève pas à la main
+    base = f"/whatsapp/numeros/{numero_id}/restrictions"
+    assert proprio.post(f"{base}/{ralenti[0]}/lever").status_code == 409
+    # l'arrêt « jusqu'à intervention » se lève, une fois, et c'est tracé
+    assert proprio.post(f"{base}/{arret[0]}/lever").json() == {"etat": "leve"}
+    assert proprio.post(f"{base}/{arret[0]}/lever").json() == {"etat": "deja_leve"}
+    actions = [a["action"] for a in env.lignes("select action from journal_audit")]
+    assert "lever_arret_whatsapp" in actions
+    envoi = proprio.get("/whatsapp/numeros").json()["numeros"][0]["envoi"]
+    assert envoi["restriction"]["type"] == "ralentir"
