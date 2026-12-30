@@ -165,6 +165,7 @@ TABLES: dict[str, dict] = {
             ("objectif_livraison", "numeric(4,1)", "= 65"),
             ("seuil_confiance_agent", "numeric(3,2)", "= 0.75"),
             ("depense_ia_max_jour", "bigint", "= 5000"),
+            ("transcription_minutes_jour", "int", "= 60 · J10 · vocaux"),
         ],
     },
     "comptes_tresorerie": {
@@ -248,6 +249,7 @@ TABLES: dict[str, dict] = {
             ("villes", "text[]", "= {}"),
             ("sans_whatsapp", "boolean", "= false"),
             ("stop", "boolean", "= false · a écrit STOP"),
+            ("stop_le", "timestamptz?", "· J10 · date du STOP (règle 49)"),
             ("wa_lid", "text?", "· identifiant caché WhatsApp (@lid), J08"),
             ("cree_le", "timestamptz", "= maintenant"),
         ],
@@ -442,6 +444,7 @@ TABLES: dict[str, dict] = {
             ("cle_idempotence", "text?", "{unique}"),
             ("cree_le", "timestamptz", "= maintenant"),
             ("envoye_le", "timestamptz?", "· J09 · heure réelle d'envoi (quotas, cadence)"),
+            ("duree_s", "int?", "· J10 · durée d'un vocal (plafond de transcription)"),
         ],
         "contraintes": [
             "type : texte, bouton, vocal, media, position, modele",
@@ -475,6 +478,37 @@ TABLES: dict[str, dict] = {
         ],
         "contraintes": ["plusieurs variantes par usage : jamais 2 textes identiques en 24 h (règle 29)"],
     },
+    # ---- J10 ----
+    "relances_planifiees": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("commande_id", "uuid", "{FK}"),
+            ("type", "text", "· rappel_2h, relance_4h, report"),
+            ("etape", "smallint", "= 1"),
+            ("prevue_a", "timestamptz", "· calculée à l'heure locale du marché"),
+            ("envoyee_le", "timestamptz?", ""),
+            ("annulee_le", "timestamptz?", "· le client a répondu, STOP…"),
+        ],
+        "contraintes": [
+            "unique (commande_id, type, etape) : jamais deux fois",
+            "jamais supprimée : annulée (annulee_le)",
+        ],
+    },
+    "alertes": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("organisation_id", "uuid", "{FK}"),
+            ("type", "text", "· numero_deconnecte, humain_requis, annulations_en_serie…"),
+            ("gravite", "urgence", ""),
+            ("objet_type", "text?", "· numero_whatsapp, conversation, commande…"),
+            ("objet_id", "uuid?", "· ouvre la bonne page"),
+            ("details", "jsonb", "= {} · ce qu'affiche la cloche"),
+            ("vue_le", "timestamptz?", ""),
+            ("reglee_le", "timestamptz?", ""),
+            ("cree_le", "timestamptz", "= maintenant"),
+        ],
+        "contraintes": ["une seule alerte ouverte par (organisation, type, objet)"],
+    },
     "restrictions_numero": {
         "colonnes": [
             ("id", "uuid", "{PK}"),
@@ -502,6 +536,7 @@ ENUMS = {
     "auteur_statut": "humain, agent, livreur, import",
     "mode_whatsapp": "qr, cloud",
     "auteur_message": "client, agent, humain, systeme",
+    "urgence": "urgent, important, normal",
 }
 
 # Liens : (de, vers, carte côté « de », carte côté « vers », nom, genre).
@@ -548,6 +583,8 @@ LIENS = {
     "messages_file": ("messages", "file_envoi", "1", "0..1", "à envoyer", "compo"),
     "org_modeles": ("organisations", "modeles_message", "1", "0..*", "", "compo"),
     "numeros_restrictions": ("numeros_whatsapp", "restrictions_numero", "1", "0..*", "subit", "compo"),
+    "org_alertes": ("organisations", "alertes", "1", "0..*", "", "compo"),
+    "commandes_relances": ("commandes", "relances_planifiees", "1", "0..*", "", "compo"),
 }
 
 # Tables d'association rattachées à un lien (trait pointillé).

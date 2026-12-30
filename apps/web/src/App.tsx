@@ -19,6 +19,7 @@ import {
   Transitaires,
 } from './pages/Configuration'
 import Clients from './pages/Clients'
+import Conversations from './pages/Conversations'
 import Commandes from './pages/Commandes'
 import FicheCommande from './pages/FicheCommande'
 import Equipe from './pages/Equipe'
@@ -42,6 +43,7 @@ const ECRANS: Record<string, () => React.ReactElement> = {
   '/commandes/:id': FicheCommande,
   '/a-traiter': () => <Commandes preset="a_traiter" />,
   '/whatsapp': WhatsApp,
+  '/conversations': Conversations,
 }
 
 // Toute page de l'application exige une session et une organisation.

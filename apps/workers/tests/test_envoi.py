@@ -345,9 +345,7 @@ def test_coupure_reseau_pendant_l_envoi_aucun_doublon(env: Env) -> None:
     assert env.envoyer(p.envoyer_apres + timedelta(minutes=30)).resultat == "rien"
     assert env.waha.appels.count("envoi") == 1  # jamais renvoyé
     assert env.lignes("select statut_envoi from messages")[0]["statut_envoi"] == "echec"
-    assert "whatsapp_envoi_incertain" in [
-        a["action"] for a in env.lignes("select action from journal_audit")
-    ]
+    assert "whatsapp_envoi_incertain" in [a["type"] for a in env.lignes("select type from alertes")]
 
 
 def test_worker_tombe_pendant_l_envoi_aucun_doublon(env: Env) -> None:
@@ -431,7 +429,7 @@ def test_signaux_de_la_session_capping_et_failed(env: Env) -> None:
     assert ("sans_nouveaux", "capping") in env.restrictions()
     statut("FAILED")
     assert ("arret", "session_failed") in env.restrictions()
-    alertes = [a["action"] for a in env.lignes("select action from journal_audit")]
+    alertes = [a["type"] for a in env.lignes("select type from alertes")]
     assert {"whatsapp_ralentir", "whatsapp_sans_nouveaux", "whatsapp_arret"} <= set(alertes)
 
 
@@ -448,13 +446,12 @@ def test_premiere_connexion_lance_la_chauffe(env: Env) -> None:
 
 
 def _stops(env: Env, combien: int, quand: datetime) -> None:
-    for _ in range(combien):
+    """Des clients qui ont dit STOP sur ce numéro (règle 49 : clients.stop_le, J10)."""
+    for rang in range(combien):
+        client, _ = env.client(500 + rang)
+        env.executer("update clients set stop = true, stop_le = %s where id = %s", quand, client)
         env.executer(
-            "insert into journal_audit (organisation_id, acteur, action, objet_type, objet_id,"
-            " cree_le) values (%s, 'systeme', 'whatsapp_stop_client', 'numero_whatsapp', %s, %s)",
-            env.org,
-            env.numero,
-            quand,
+            "insert into conversations (client_id, numero_id) values (%s, %s)", client, env.numero
         )
 
 
@@ -472,7 +469,7 @@ def test_surveillance_arreter_repos_reprise_et_bascule(env: Env) -> None:
     assert bilan["sanctions"] == 2 and bilan["bascules"] == 1
     assert env.restrictions() == [("repos", "regle_49"), ("reprise", "regle_49")]
     # le premier contact en attente est passé sur l'autre numéro (règle 53)
-    apres = env.lignes("select numero_id from conversations")
+    apres = env.lignes("select numero_id from conversations where client_id = %s", client)
     assert len(apres) == 1
     assert apres[0]["numero_id"] == (numeros - {conv}).pop()
 

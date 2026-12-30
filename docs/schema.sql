@@ -200,7 +200,8 @@ create table reglages (
   objectif_confirmation numeric(4,1) not null default 75,
   objectif_livraison numeric(4,1) not null default 65,
   seuil_confiance_agent numeric(3,2) not null default 0.75,
-  depense_ia_max_jour bigint not null default 5000
+  depense_ia_max_jour bigint not null default 5000,
+  transcription_minutes_jour int not null default 60       -- J10 : plafond de transcription des vocaux
 );
 create table niches (                                      -- référentiel global (27)
   id smallint primary key,
@@ -281,6 +282,7 @@ create table clients (                                    -- clients d'une bouti
   villes text[] not null default '{}',
   sans_whatsapp boolean not null default false,
   stop boolean not null default false,                     -- a écrit STOP
+  stop_le timestamptz,                                     -- J10 : date du STOP (règle 49)
   wa_lid text,                                             -- identifiant caché WhatsApp (@lid), J08
   cree_le timestamptz not null default now(),
   unique (boutique_id, telephone),                         -- score : calculé (packages/chiffres), jamais stocké
@@ -442,7 +444,8 @@ create table messages (                                  -- J08 : organisation r
   ref_externe text,                                        -- id du message chez WAHA
   cle_idempotence text unique,                             -- reçu : waha:<session>:<id du message>
   cree_le timestamptz not null default now(),
-  envoye_le timestamptz                                    -- J09 : heure réelle d'envoi (quotas, cadence)
+  envoye_le timestamptz,                                   -- J09 : heure réelle d'envoi (quotas, cadence)
+  duree_s int                                              -- J10 : durée d'un vocal (plafond de transcription)
 );
 create table file_envoi (                                -- J09 : numéro et organisation retrouvés par le message
   id uuid primary key default gen_random_uuid(),
@@ -496,16 +499,15 @@ create table scenarios_relance (
   arret jsonb not null default '{"reponse":true,"stop":true,"max":3}',
   actif boolean not null default true
 );
-create table relances_planifiees (
+create table relances_planifiees (                       -- J10 : relances fixes (pas de scénarios en V1)
   id uuid primary key default gen_random_uuid(),
-  organisation_id uuid not null references organisations(id) on delete cascade,
-  commande_id uuid not null references commandes(id) on delete cascade,
-  scenario_id uuid not null references scenarios_relance(id),
-  etape smallint not null,
+  commande_id uuid not null references commandes(id) on delete cascade,  -- organisation : par la commande
+  type text not null,                                      -- rappel_2h | relance_4h | report
+  etape smallint not null default 1,
   prevue_a timestamptz not null,                           -- calculée à l'heure locale du marché
   envoyee_le timestamptz,
-  annulee_le timestamptz,
-  unique (commande_id, scenario_id, etape)                 -- jamais deux fois
+  annulee_le timestamptz,                                  -- jamais supprimée : annulée
+  unique (commande_id, type, etape)                        -- jamais deux fois
 );
 create table modeles_message (                           -- J09 : variantes, jamais 2 textes identiques en 24 h
   id uuid primary key default gen_random_uuid(),
@@ -730,12 +732,13 @@ create table copilote_envois (
   envoye_le timestamptz not null default now(),
   reponses jsonb not null default '[]'
 );
-create table alertes (
+create table alertes (                                   -- J10 : la cloche ; une seule ouverte par (type, objet)
   id uuid primary key default gen_random_uuid(),
   organisation_id uuid not null references organisations(id) on delete cascade,
-  type text not null,
-  objet_type text, objet_id uuid,
+  type text not null,                                      -- whatsapp_deconnecte, humain_requis, annulations_en_serie…
+  objet_type text, objet_id uuid,                          -- ouvre la bonne page
   gravite urgence not null,
+  details jsonb not null default '{}',                     -- ce qu'affiche la cloche
   vue_le timestamptz,
   reglee_le timestamptz,
   cree_le timestamptz not null default now()

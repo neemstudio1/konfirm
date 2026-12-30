@@ -9,12 +9,14 @@ from typing import Any
 import httpx
 import procrastinate
 import psycopg
+from konfirm_api import alertes
 from konfirm_api.config import lire_config
 from konfirm_api.file import (
     ENVOYER_WHATSAPP,
     IMPORTER_HISTORIQUE,
     INGERER_COMMANDE,
     RECEVOIR_WHATSAPP,
+    REPONDRE_HUMAIN,
     creer_file,
 )
 from konfirm_api.surveillance import demarrer_sentry
@@ -23,7 +25,7 @@ from konfirm_integrations.shopify.oauth import Appli
 from konfirm_integrations.whatsapp.waha import Waha
 from psycopg.rows import dict_row
 
-from konfirm_workers import envoi, historique, ingestion, whatsapp
+from konfirm_workers import envoi, historique, ingestion, suivi, whatsapp
 
 config = lire_config()
 if config.database_url is None:
@@ -134,6 +136,8 @@ async def envoyer_whatsapp(numero_id: str) -> str:
             actif=config.envoi_whatsapp_actif,
             dormir=asyncio.sleep,
         )
+        if resultat.message_id is not None:  # J10 : son rappel ou sa relance, s'il en faut
+            await suivi.planifier_suivi(cx, resultat.message_id, datetime.now(UTC))
     if config.envoi_whatsapp_actif and resultat.prochain is not None:
         await _planifier(numero_id, resultat.prochain)
     return resultat.resultat
@@ -163,4 +167,55 @@ async def relancer_envois_whatsapp(timestamp: int) -> int:
 @app.task(name="surveiller_numeros_whatsapp", queueing_lock="surveiller_numeros_whatsapp")
 async def surveiller_numeros_whatsapp(timestamp: int) -> dict[str, int]:
     async with await _connexion() as cx:
-        return await envoi.surveiller(cx, datetime.now(UTC))
+        bilan = await envoi.surveiller(cx, datetime.now(UTC))
+        bilan["annulations_en_serie"] = await suivi.annulations_en_serie(cx, datetime.now(UTC))
+        return bilan
+
+
+# --- Conversations (J10) ------------------------------------------------------------------------
+# Les rappels et relances dus partent en file chaque minute (la file anti-blocage décide de
+# l'heure exacte). La réponse d'un humain passe par la même file que celle de l'agent.
+
+
+@app.periodic(cron="* * * * *", periodic_id="relancer_suivis")
+@app.task(name="relancer_suivis_whatsapp", queueing_lock="relancer_suivis_whatsapp")
+async def relancer_suivis_whatsapp(timestamp: int) -> dict[str, int]:
+    async with await _connexion() as cx:
+        return await suivi.relancer_dues(cx, datetime.now(UTC))
+
+
+@app.task(name=REPONDRE_HUMAIN, retry=procrastinate.RetryStrategy(max_attempts=3))
+async def repondre_humain(conversation_id: str, texte: str, reference: str) -> str:
+    async with await _connexion() as cx:
+        conversation = await (
+            await cx.execute(
+                "select c.client_id, c.commande_id, c.numero_id, n.boutique_id,"
+                " b.organisation_id from conversations c"
+                " join numeros_whatsapp n on n.id = c.numero_id"
+                " join boutiques b on b.id = n.boutique_id where c.id = %s",
+                (conversation_id,),
+            )
+        ).fetchone()
+        if conversation is None:
+            return "introuvable"
+        programme = await envoi.programmer(
+            cx,
+            boutique_id=conversation["boutique_id"],
+            client_id=conversation["client_id"],
+            conversation_id=conversation_id,
+            commande_id=conversation["commande_id"],
+            usage="humain",
+            texte=texte,
+            reference=reference,
+            auteur="humain",
+            maintenant=datetime.now(UTC),
+        )
+        if programme.message_id is None:
+            return programme.refus or "refuse"
+        # Un humain a répondu : la conversation n'attend plus personne.
+        await alertes.regler(
+            cx, conversation["organisation_id"], ("humain_requis",), conversation_id
+        )
+    if config.envoi_whatsapp_actif:
+        await _planifier(str(conversation["numero_id"]), programme.envoyer_apres)
+    return "en_file"

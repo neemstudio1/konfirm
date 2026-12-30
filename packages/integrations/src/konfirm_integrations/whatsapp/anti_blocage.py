@@ -220,7 +220,8 @@ def duree_envoi(dates: Iterable[datetime]) -> timedelta:
     return total
 
 
-def _dans_la_plage(t: datetime, fuseau: ZoneInfo) -> datetime:
+def dans_la_plage(t: datetime, fuseau: ZoneInfo) -> datetime:
+    """La première heure ≥ t entre 8 h et 21 h chez le client (règle 16)."""
     local = t.astimezone(fuseau)
     if local.hour < R.HEURE_DEBUT:
         local = local.replace(hour=R.HEURE_DEBUT, minute=0, second=0, microsecond=0)
@@ -316,9 +317,9 @@ def prochain_creneau(n: Numero, d: Demande, maintenant: datetime, alea: Alea) ->
         if duree_envoi([*fenetre_jour, t]) > R.DUREE_ENVOI_JOUR:
             t, motif = min(fenetre_jour) + timedelta(hours=24, microseconds=1), "regle_17"
         # De 8 h à 21 h, heure du client (16).
-        dans_la_plage = _dans_la_plage(t, d.fuseau)
-        if dans_la_plage > t:
-            t, motif = dans_la_plage, "regle_16"
+        plage = dans_la_plage(t, d.fuseau)
+        if plage > t:
+            t, motif = plage, "regle_16"
         if t == avant:
             return Creneau(t, motif)
     return Creneau(t, motif)

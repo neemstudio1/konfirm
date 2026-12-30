@@ -22,7 +22,6 @@ Interrupteur : sans ENVOI_WHATSAPP_ACTIF=true, rien ne part (les heures prévues
 dans file_envoi). Jamais de téléphone complet ni de texte de message dans les journaux.
 """
 
-import json
 import logging
 import random
 from collections.abc import Awaitable, Callable
@@ -32,6 +31,7 @@ from typing import Any, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg
+from konfirm_api import alertes
 from konfirm_api.etat_numeros import etat_numero
 from konfirm_integrations.telephone import masquer
 from konfirm_integrations.whatsapp import Limites
@@ -83,7 +83,7 @@ def cle_envoi(usage: str, commande_id: str | None, reference: str) -> str:
     return f"envoi:{usage}:{commande_id or '-'}:{reference}"
 
 
-def _lire_cle(cle: str | None) -> tuple[str | None, str | None]:
+def lire_cle(cle: str | None) -> tuple[str | None, str | None]:
     """(usage, commande) d'un message que nous avons envoyé, d'après sa clé."""
     if not cle or not cle.startswith("envoi:"):
         return None, None
@@ -158,7 +158,7 @@ async def _historique(
     ).fetchall()
     historique = []
     for ligne in lignes:
-        usage, commande = _lire_cle(ligne["cle_idempotence"])
+        usage, commande = lire_cle(ligne["cle_idempotence"])
         historique.append(MessageConv(ligne["auteur"], ligne["le"], usage, commande))
     return historique
 
@@ -208,7 +208,7 @@ def _demande(historique: list[MessageConv], fuseau: ZoneInfo, maintenant: dateti
     )
 
 
-async def _textes_24h(cx: Connexion, organisation_id: Any, maintenant: datetime) -> list[str]:
+async def textes_24h(cx: Connexion, organisation_id: Any, maintenant: datetime) -> list[str]:
     """Nos textes des dernières 24 h, envoyés ou en file, tous clients confondus (règle 29)."""
     lignes = await (
         await cx.execute(
@@ -226,13 +226,9 @@ async def _textes_24h(cx: Connexion, organisation_id: Any, maintenant: datetime)
 async def alerter(
     cx: Connexion, n: dict[str, Any], action: str, details: dict[str, Any] | None = None
 ) -> None:
-    """Une alerte pour la cloche (J29) : journal d'audit, acteur système."""
-    await cx.execute(
-        "insert into journal_audit (organisation_id, acteur, action, objet_type, objet_id, apres)"
-        " values (%s, 'systeme', %s, 'numero_whatsapp', %s, %s)",
-        (n["organisation_id"], action, n["id"], json.dumps(details or {}, default=str)),
-    )
-    journal.warning("alerte %s pour le numéro %s", action, masquer(n["numero"]))
+    """Une alerte dans la cloche (J10), sur ce numéro. Une seule ouverte à la fois par type."""
+    if await alertes.lever(cx, n["organisation_id"], action, "numero_whatsapp", n["id"], details):
+        journal.warning("alerte %s pour le numéro %s", action, masquer(n["numero"]))
 
 
 async def restreindre(
@@ -253,7 +249,7 @@ async def restreindre(
         " values (%s, %s, %s, %s, %s)",
         (n["id"], s.type, s.motif, s.debut, s.fin),
     )
-    if s.type != "pause":
+    if s.type not in ("pause", "reprise"):  # la reprise suit le repos : une seule alerte
         infos = {"motif": s.motif, "fin": s.fin, **(details or {})}
         await alerter(cx, n, f"whatsapp_{s.type}", infos)
     if s.remise_a_zero:  # règle 55 : chauffe depuis le début à la fin du retrait
@@ -335,6 +331,7 @@ async def programmer(
     texte: str,
     reference: str,
     commande_id: Any = None,
+    conversation_id: Any = None,
     auteur: str = "agent",
     maintenant: datetime,
     alea: Alea | None = None,
@@ -357,8 +354,10 @@ async def programmer(
         return Programme(str(deja["id"]), deja["envoyer_apres"])
 
     # Seule exception au garde-fou : le message d'excuse après un STOP (règle 44, une seule fois).
+    humain = auteur == "humain"
     if (
-        usage != "excuse"
+        not humain
+        and usage != "excuse"
         and commande_id is not None
         and not await peut_ecrire_automatiquement(cx, commande_id)
     ):
@@ -368,15 +367,18 @@ async def programmer(
             "select id from numeros_whatsapp where boutique_id = %s order by id", (boutique_id,)
         )
     ).fetchall()
+    # La conversation donnée (réponse d'un humain), sinon la plus récente du client (règle 10).
     existante = await (
         await cx.execute(
-            "select c.id, c.numero_id from conversations c"
+            "select c.id, c.numero_id, c.reprise_en_main from conversations c"
             " join numeros_whatsapp n on n.id = c.numero_id"
-            " where c.client_id = %s and n.boutique_id = %s"
+            " where c.client_id = %s and n.boutique_id = %s and (%s::uuid is null or c.id = %s)"
             " order by c.dernier_message_le desc nulls last limit 1",
-            (client_id, boutique_id),
+            (client_id, boutique_id, conversation_id, conversation_id),
         )
     ).fetchone()
+    if existante and existante["reprise_en_main"] and not humain and usage != "excuse":
+        return Programme(None, None, "reprise_en_main")  # un humain a repris : l'agent se tait
     candidats = []
     for ligne in numeros:
         n = await _numero(cx, ligne["id"])
@@ -407,19 +409,25 @@ async def programmer(
             ).fetchone()
         conversation_id = existante["id"] if existante else None
         historique = await _historique(cx, conversation_id) if conversation_id else []
-        refus = garde_suivi(
-            historique,
-            usage,
-            str(commande_id) if commande_id else None,
-            commande["recue_le"] if commande else None,
-            client["stop"],
-            maintenant,
+        # Un humain n'a pas les limites du robot (37-39, 43) ; le STOP vaut pour tous (44).
+        refus = (
+            ("regle_44" if client["stop"] else None)
+            if humain
+            else garde_suivi(
+                historique,
+                usage,
+                str(commande_id) if commande_id else None,
+                commande["recue_le"] if commande else None,
+                client["stop"],
+                maintenant,
+            )
         )
         problemes = verifier_texte(
             texte,
             client_a_repondu=any(m.auteur == "client" for m in historique),
             domaines_boutique=[n["domaine_shopify"]],
-            envoyes_24h=await _textes_24h(cx, n["organisation_id"], maintenant),
+            # règle 29 : pour les messages automatiques (un humain peut écrire « Merci »)
+            envoyes_24h=[] if humain else await textes_24h(cx, n["organisation_id"], maintenant),
         )
         if refus or problemes:
             return Programme(None, None, refus or problemes[0])
@@ -465,6 +473,7 @@ async def programmer(
 class Resultat:
     resultat: str  # envoye, rien, inactif, replanifie, bloque, refuse, incertain, arret, erreur
     prochain: datetime | None = None  # heure du prochain message de ce numéro
+    message_id: Any = None  # le message envoyé (pour prévoir son rappel ou sa relance)
 
 
 async def _prochain(cx: Connexion, numero_id: Any) -> datetime | None:
@@ -547,8 +556,8 @@ async def envoyer_suivant(
 
     message = await (
         await cx.execute(
-            "select m.id, m.contenu, m.cle_idempotence, c.id as conversation_id, c.client_id,"
-            " c.commande_id, c.reprise_en_main from messages m"
+            "select m.id, m.contenu, m.cle_idempotence, m.auteur::text, c.id as conversation_id,"
+            " c.client_id, c.commande_id, c.reprise_en_main from messages m"
             " join conversations c on c.id = m.conversation_id where m.id = %s",
             (f["message_id"],),
         )
@@ -569,22 +578,27 @@ async def envoyer_suivant(
         nouveau = prochain_creneau(etat, demande, maintenant, alea)
         await _reporter(cx, f, nouveau.a or creneau.a, nouveau.motif)
         return Resultat("replanifie", await _prochain(cx, numero_id))
-    usage, commande = _lire_cle(message["cle_idempotence"])
-    refus = garde_suivi(historique, usage or "", commande, None, client["stop"], maintenant)
+    usage, commande = lire_cle(message["cle_idempotence"])
+    humain = message["auteur"] == "humain"
+    if humain:  # un humain n'a pas les limites du robot ; le STOP vaut pour tous (44)
+        refus = "regle_44" if client["stop"] else None
+    else:
+        refus = garde_suivi(historique, usage or "", commande, None, client["stop"], maintenant)
     texte = str(message["contenu"] or "")
     problemes = verifier_texte(
         texte,
         client_a_repondu=any(m.auteur == "client" for m in historique),
         domaines_boutique=[n["domaine_shopify"]],
-        envoyes_24h=[
-            t for t in await _textes_24h(cx, n["organisation_id"], maintenant) if t != texte
-        ],
+        envoyes_24h=[]
+        if humain
+        else [t for t in await textes_24h(cx, n["organisation_id"], maintenant) if t != texte],
     )
-    if refus is None and message["reprise_en_main"]:
-        refus = "reprise_en_main"  # un humain a repris la conversation (J08)
+    if refus is None and message["reprise_en_main"] and not humain and usage != "excuse":
+        refus = "reprise_en_main"  # un humain a repris la conversation : l'agent se tait
     commande_id = commande or message["commande_id"]
     if (
         refus is None
+        and not humain
         and usage != "excuse"  # règle 44 : l'excuse après un STOP passe, une seule fois
         and commande_id
         and not await peut_ecrire_automatiquement(cx, commande_id)
@@ -646,7 +660,7 @@ async def envoyer_suivant(
             await waha.presence(session, False)
         except EchecWaha as e:
             journal.info("présence hors ligne non jouée : %s", e)
-    return Resultat("envoye", prochain)
+    return Resultat("envoye", prochain, message["id"])
 
 
 async def _echec_d_envoi(
@@ -728,10 +742,11 @@ async def indicateurs(cx: Connexion, numero_id: Any, maintenant: datetime) -> In
             " (select count(*) from messages m join conversations c on c.id = m.conversation_id"
             "   where c.numero_id = %(n)s and m.auteur = 'client' and m.cree_le > %(jour)s)"
             "   as recus,"
-            " (select count(*) from journal_audit where objet_id = %(n)s"
-            "   and action = 'whatsapp_deconnecte' and cree_le > %(jour)s) as deconnexions,"
-            " (select count(*) from journal_audit where objet_id = %(n)s"
-            "   and action = 'whatsapp_stop_client' and cree_le > %(jour)s) as stops",
+            " (select count(*) from alertes where objet_id = %(n)s"
+            "   and type = 'whatsapp_deconnecte' and cree_le > %(jour)s) as deconnexions,"
+            " (select count(distinct cl.id) from clients cl"
+            "   join conversations c on c.client_id = cl.id"
+            "   where c.numero_id = %(n)s and cl.stop_le > %(jour)s) as stops",
             {"n": numero_id, "jour": jour},
         )
     ).fetchone()

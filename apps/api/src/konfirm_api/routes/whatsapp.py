@@ -38,6 +38,7 @@ from konfirm_integrations.whatsapp.anti_blocage import (
 from konfirm_integrations.whatsapp.waha import EchecWaha, Waha
 from pydantic import BaseModel, Field, model_validator
 
+from konfirm_api import alertes
 from konfirm_api.config import lire_config
 from konfirm_api.etat_numeros import etat_numero
 from konfirm_api.file import RECEVOIR_WHATSAPP
@@ -354,6 +355,7 @@ async def lever(numero_id: UUID, restriction_id: UUID, membre: Gerer, cx: BdD) -
     await cx.execute(
         "update restrictions_numero set leve_le = now() where id = %s", (restriction_id,)
     )
+    await alertes.regler(cx, membre.organisation_id, ("whatsapp_arret",), n["id"])
     await journaliser(
         cx, membre, "lever_arret_whatsapp", "numero_whatsapp", n["id"],
         apres={"restriction_id": str(restriction_id)},

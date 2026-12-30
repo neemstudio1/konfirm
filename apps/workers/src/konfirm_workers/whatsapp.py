@@ -14,7 +14,8 @@
   (messageCapping, reachoutTimelock) deviennent des arrêts (J09, voir envoi.py).
 - Coches (message.ack) : livré, lu (règles 47 et 48).
 
-Les alertes sont écrites dans journal_audit (acteur « systeme ») ; la cloche les lira (J29).
+Les alertes vont dans la cloche (table alertes, J10) ; elles se règlent seules quand la
+situation revient (numéro reconnecté…).
 Jamais de téléphone complet ni de contenu de message dans les journaux.
 """
 
@@ -28,8 +29,10 @@ from uuid import UUID
 
 import httpx
 import psycopg
+from konfirm_api import alertes
 from konfirm_api.config import Config
 from konfirm_integrations.stockage import EchecStockage, Stockage
+from konfirm_integrations.transcription import EchecTranscription, Transcripteur, Transcription
 from konfirm_integrations.whatsapp import (
     AccuseReception,
     ChangementStatut,
@@ -46,25 +49,12 @@ from konfirm_integrations.whatsapp.evenements import (
 from konfirm_integrations.whatsapp.waha import EchecWaha, Fichier, Waha
 from psycopg.rows import DictRow, dict_row
 
-from konfirm_workers import envoi
+from konfirm_workers import envoi, suivi
+from konfirm_workers.suivi import STATUTS_EN_COURS
 
 journal = logging.getLogger("konfirm.whatsapp")
 
 Connexion = psycopg.AsyncConnection[DictRow]
-
-# Statuts d'une commande encore en cours (ni livrée, ni perdue) : la conversation s'y rattache.
-STATUTS_EN_COURS = (
-    "nouvelle",
-    "contactee",
-    "discussion",
-    "a_traiter",
-    "confirmee",
-    "reportee",
-    "liste_attente",
-    "injoignable",
-    "envoyee",
-    "en_livraison",
-)
 
 
 class Fournisseur(Protocol):
@@ -84,6 +74,10 @@ class Bilan:
     fichier: str | None = None  # chemin du fichier déjà déposé, à garder pour un nouvel essai
 
 
+class Transcrire(Protocol):
+    async def transcrire(self, contenu: bytes, type_mime: str, nom: str) -> Transcription: ...
+
+
 async def recevoir_depuis_file(
     url_bd: str, config: Config, evenement: dict[str, Any], tentative: int, fichier: str | None
 ) -> Bilan:
@@ -101,7 +95,17 @@ async def recevoir_depuis_file(
             if config.supabase_url and config.supabase_service_role_key is not None
             else None
         )
-        return await recevoir(cx, waha, depot, evenement, tentative, fichier)
+        transcripteur = (
+            Transcripteur(
+                http,
+                config.transcription_url,
+                config.transcription_api_key.get_secret_value(),
+                config.transcription_modele,
+            )
+            if config.transcription_api_key is not None
+            else None
+        )
+        return await recevoir(cx, waha, depot, evenement, tentative, fichier, transcripteur)
 
 
 async def recevoir(
@@ -111,6 +115,7 @@ async def recevoir(
     donnees: dict[str, Any],
     tentative: int = 0,
     fichier: str | None = None,
+    transcripteur: Transcrire | None = None,
 ) -> Bilan:
     try:
         evenement = lire_evenement(donnees)
@@ -135,7 +140,9 @@ async def recevoir(
             await envoi.noter_accuse(cx, numero["id"], accuse.id, accuse.ack)
             return Bilan("accuse")
         case MessageRecu() as message:
-            return await _ranger(cx, waha, depot, numero, message, tentative, fichier)
+            return await _ranger(
+                cx, waha, depot, numero, message, tentative, fichier, transcripteur
+            )
         case _:
             return Bilan("ignore")
 
@@ -162,6 +169,13 @@ async def _changer_statut(
                     await alerter(cx, numero, "whatsapp_mauvais_numero")
                     couper = True
                 else:
+                    # Reconnecté : les alertes de connexion de ce numéro sont réglées (J10).
+                    await alertes.regler(
+                        cx,
+                        numero["organisation_id"],
+                        ("whatsapp_deconnecte", "whatsapp_passkey", "whatsapp_mauvais_numero"),
+                        numero["id"],
+                    )
                     # La chauffe commence à la première connexion (âge du numéro, J09).
                     await cx.execute(
                         "update numeros_whatsapp set connecte_le = now(),"
@@ -205,18 +219,23 @@ def _nom_de_fichier(message: MessageRecu, type_mime: str) -> str:
 
 async def _deposer_fichier(
     waha: Fournisseur | None, depot: Depot | None, numero: dict[str, Any], message: MessageRecu
-) -> str | None:
-    if message.media_url is None or waha is None or depot is None:
-        return None
+) -> tuple[str | None, Fichier | None]:
+    """Le chemin du fichier gardé, et son contenu (pour transcrire un vocal tout de suite)."""
+    if message.media_url is None or waha is None:
+        return None, None
     try:
         recu = await waha.telecharger(message.media_url)
-        chemin = (
-            f"{numero['boutique_id']}/{numero['id']}/{_nom_de_fichier(message, recu.type_mime)}"
-        )
-        return await depot.deposer(chemin, recu.contenu, recu.type_mime)
-    except (EchecWaha, EchecStockage) as e:
+    except EchecWaha as e:
+        journal.warning("fichier reçu non téléchargé : %s", e)
+        return None, None
+    if depot is None:
+        return None, recu
+    chemin = f"{numero['boutique_id']}/{numero['id']}/{_nom_de_fichier(message, recu.type_mime)}"
+    try:
+        return await depot.deposer(chemin, recu.contenu, recu.type_mime), recu
+    except EchecStockage as e:
         journal.warning("fichier reçu non gardé : %s", e)
-        return None
+        return None, recu
 
 
 async def _client(
@@ -267,6 +286,7 @@ async def _ranger(
     message: MessageRecu,
     tentative: int,
     fichier: str | None,
+    transcripteur: Transcrire | None = None,
 ) -> Bilan:
     if not est_discussion_privee(message.de):
         return Bilan("ignore")  # groupe, chaîne, diffusion, statut : pas un client
@@ -276,8 +296,9 @@ async def _ranger(
     ).fetchone()
     if deja is not None:
         return Bilan("doublon")
+    recu: Fichier | None = None
     if fichier is None:
-        fichier = await _deposer_fichier(waha, depot, numero, message)
+        fichier, recu = await _deposer_fichier(waha, depot, numero, message)
 
     client = await _client(cx, waha, numero, message.de)
     if client is None:
@@ -326,4 +347,61 @@ async def _ranger(
                 ),
             )
         ).fetchone()
-    return Bilan("message" if ajoute is not None else "doublon")
+    if ajoute is None:
+        return Bilan("doublon")
+    texte = message.texte
+    if message.type == "vocal" and recu is not None and transcripteur is not None:
+        texte = await _transcrire(cx, transcripteur, numero, ajoute["id"], message, recu)
+    await suivi.traiter_message_client(
+        cx,
+        numero=numero,
+        conversation_id=conversation["id"],
+        client_id=client,
+        commande_id=commande["id"] if commande else None,
+        message_id=ajoute["id"],
+        texte=texte,
+        maintenant=datetime.now(UTC),
+    )
+    return Bilan("message")
+
+
+async def _transcrire(
+    cx: Connexion,
+    transcripteur: Transcrire,
+    numero: dict[str, Any],
+    message_id: Any,
+    message: MessageRecu,
+    recu: Fichier,
+) -> str | None:
+    """Transcrit un vocal, dans la limite du plafond de l'organisation (minutes sur 24 h)."""
+    plafond = await (
+        await cx.execute(
+            "select coalesce((select transcription_minutes_jour from reglages"
+            "   where organisation_id = %(o)s), 60) * 60 as secondes,"
+            " (select coalesce(sum(m.duree_s), 0) from messages m"
+            "   join conversations c on c.id = m.conversation_id"
+            "   join numeros_whatsapp n on n.id = c.numero_id"
+            "   join boutiques b on b.id = n.boutique_id"
+            "   where b.organisation_id = %(o)s and m.transcription is not null"
+            "   and m.cree_le > now() - interval '24 hours') as utilisees",
+            {"o": numero["organisation_id"]},
+        )
+    ).fetchone()
+    if plafond is None or plafond["utilisees"] >= plafond["secondes"]:
+        await alertes.lever(
+            cx, numero["organisation_id"], "transcription_plafond", None, None,
+            {"minutes": int((plafond or {}).get("secondes", 0)) // 60},
+        )  # fmt: skip
+        return None
+    try:
+        resultat = await transcripteur.transcrire(
+            recu.contenu, recu.type_mime, _nom_de_fichier(message, recu.type_mime)
+        )
+    except EchecTranscription as e:
+        journal.warning("vocal non transcrit : %s", e)
+        return None
+    await cx.execute(
+        "update messages set transcription = %s, duree_s = %s where id = %s",
+        (resultat.texte, resultat.duree_s, message_id),
+    )
+    return resultat.texte

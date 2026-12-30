@@ -36,5 +36,10 @@ testpaths = [
     "packages/integrations/tests",
 ]
 addopts = "--import-mode=importlib -q"
-pythonpath = ["packages/db/tests", "apps/api/tests", "packages/integrations/tests"]
+pythonpath = [
+    "packages/db/tests",
+    "apps/api/tests",
+    "apps/workers/tests",
+    "packages/integrations/tests",
+]
 filterwarnings = ["error"]

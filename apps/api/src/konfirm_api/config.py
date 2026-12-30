@@ -37,6 +37,12 @@ class Config(BaseSettings):
     url_interne_api: str = "http://api:8000"
     # Interrupteur des envois WhatsApp (J09) : tant qu'il est à false, rien ne part.
     envoi_whatsapp_actif: bool = False
+    # Transcription des vocaux (J10) : API au format « audio/transcriptions » d'OpenAI.
+    # Point ouvert tranché le 30 déc. : Groq, whisper-large-v3-turbo (le plus simple et le moins
+    # cher) ; changer d'URL et de modèle suffit pour changer de fournisseur.
+    transcription_api_key: SecretStr | None = None
+    transcription_url: str = "https://api.groq.com/openai/v1/audio/transcriptions"
+    transcription_modele: str = "whisper-large-v3-turbo"
     # Dépôt des fichiers reçus (vocaux, photos) dans Supabase Storage : worker seul.
     supabase_service_role_key: SecretStr | None = None
 

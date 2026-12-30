@@ -12,6 +12,7 @@ from konfirm_api.routes import (
     commandes,
     comptes,
     configuration,
+    conversations,
     shopify,
     suivi,
     whatsapp,
@@ -69,6 +70,7 @@ def creer_app(url_bd: str | None) -> FastAPI:
     protege.include_router(suivi.routeur)
     protege.include_router(clients.routeur)
     protege.include_router(whatsapp.routeur)
+    protege.include_router(conversations.routeur)
 
     app.include_router(routes_publiques.routeur)
     app.include_router(protege)

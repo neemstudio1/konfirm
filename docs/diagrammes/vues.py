@@ -213,11 +213,63 @@ VUES["j09"] = {
     ],
 }
 
+VUES["j10"] = {
+    "fichier": "konfirm-j10-tables.png",
+    "titre": "J10 · Conversations, STOP, relances et cloche de notifications (diagramme de classes)",
+    "sous_titre": "Validé le 30 décembre 2026 · les tables grises étaient déjà validées",
+    "taille": (2900, 2320),
+    "tables": {
+        "organisations": {"xy": (60, 130), **VALIDEE, "stereotype": "déjà validée (J03)", "colonnes": ["id", "nom"]},
+        "reglages": {
+            "xy": (60, 460),
+            "stereotype": "entity · J04 · mise à jour : transcription_minutes_jour",
+            "colonnes": ["organisation_id", "depense_ia_max_jour", "transcription_minutes_jour"],
+        },
+        "alertes": {"xy": (60, 860)},
+        "boutiques": {"xy": (760, 130), **VALIDEE, "stereotype": "déjà validée (J05)", "colonnes": ["id", "organisation_id", "nom"]},
+        "commandes": {"xy": (760, 520), **VALIDEE, "stereotype": "déjà validée (J05)", "colonnes": ["id", "boutique_id", "client_id", "statut", "motif", "reprise_en_main"]},
+        "relances_planifiees": {"xy": (760, 1000)},
+        "clients": {
+            "xy": (1500, 520),
+            "stereotype": "entity · J05 · mise à jour : stop_le",
+            "colonnes": ["id", "boutique_id", "telephone", "stop", "stop_le", "wa_lid"],
+        },
+        "conversations": {"xy": (2200, 520), **VALIDEE, "stereotype": "déjà validée (J08)", "colonnes": ["id", "client_id", "numero_id", "commande_id", "reprise_en_main", "non_lu"]},
+        "messages": {
+            "xy": (2200, 1000),
+            "stereotype": "entity · J08 · mise à jour : duree_s",
+            "colonnes": ["id", "conversation_id", "auteur", "type", "contenu", "transcription", "latitude", "longitude", "duree_s"],
+        },
+    },
+    "liens": [
+        ("org_reglages", "b", "h", {"x": 110}),
+        ("org_alertes", "g", "g", {"fd": 0.6, "via": 30, "fv": 0.15}),
+        ("org_boutiques", "d", "g", {"y": 190}),
+        ("boutiques_commandes", "b", "h", {"x": 860}),
+        ("commandes_relances", "b", "h", {"x": 860}),
+        ("clients_commandes", "g", "d", {"y": 600}),
+        ("clients_conversations", "d", "g", {"y": 600}),
+        ("conversations_messages", "b", "h", {"x": 2300}),
+    ],
+    "enums": ["urgence"],
+    "legende": (60, 1560),
+    "regles": [
+        "relances_planifiees : pas d'organisation_id, elle vient de la commande (comme J08 et J09). type remplace scenario_id : pas de scénarios en V1, les relances sont fixes.",
+        "Rappel 2 h après le dernier message sans réponse, puis un humain (règle 41) ; une seule relance, 4 h après au moins, de 8 h à 21 h chez le client (39) ; report : au jour demandé. Chaque relance passe par la file anti-blocage (J09).",
+        "alertes : la cloche. Une seule alerte ouverte par type et objet ; un clic ouvre la page de l'objet. Elles remplacent journal_audit pour les alertes système de J08-J09 (le journal garde ce que font les humains).",
+        "« Attend un humain » = une alerte humain_requis ouverte sur la conversation : pas de colonne en plus. Reprise en main : conversations.reprise_en_main (J08).",
+        "STOP, refus, client agacé : clients.stop et stop_le ; un message d'excuse, puis plus rien sur tous les numéros (par le téléphone, J09). « Pas commandé » : commande annulée, motif « n'a pas commandé » (service de statut J07) : pas de colonne.",
+        "Vocaux : messages.duree_s ; la transcription s'arrête au plafond reglages.transcription_minutes_jour (par organisation et par jour).",
+        "Notes : celles de la commande (notes_commande, J07), affichées dans la conversation : pas de table en plus.",
+        "RLS : alertes par organisation_id ; relances_planifiees par la commande. Le navigateur lit et règle une alerte ; le worker écrit.",
+    ],
+}
+
 VUES["base"] = {
     "fichier": "konfirm-base-complete.png",
     "titre": "Base complète (diagramme de classes)",
-    "sous_titre": "J03 à J09 validées · 29 décembre 2026",
-    "taille": (4600, 3120),
+    "sous_titre": "J03 à J10 validées · 30 décembre 2026",
+    "taille": (4600, 3200),
     "tables": {
         "organisations": {"xy": (60, 470)},
         "boutiques": {"xy": (500, 400), "stereotype": "entity · J05 · boutique Shopify"},
@@ -253,6 +305,8 @@ VUES["base"] = {
         "restrictions_numero": {"xy": (3980, 160), "stereotype": "entity · J09"},
         "file_envoi": {"xy": (3980, 1560), "stereotype": "entity · J09"},
         "modeles_message": {"xy": (300, 2780), "stereotype": "entity · J09"},
+        "relances_planifiees": {"xy": (3330, 1300), "stereotype": "entity · J10"},
+        "alertes": {"xy": (1500, 2700), "stereotype": "entity · J10"},
     },
     "liens": [
         ("org_boutiques", "d", "g", {"fd": 0.3}),
@@ -296,6 +350,8 @@ VUES["base"] = {
         ("numeros_restrictions", "d", "g", {"y": 230}),
         ("messages_file", "b", "h", {"x": 4080}),
         ("org_modeles", "g", "g", {"fd": 0.9, "via": 30, "fv": 0.5}),
+        ("commandes_relances", "d", "g", {"fd": 0.97, "via": 3300, "fv": 0.1}),
+        ("org_alertes", "g", "b", {"fd": 0.97, "fv": 0.5, "route": [15, 3130]}),
     ],
     "legende": (3520, 2330),
     "regles": [
@@ -308,5 +364,6 @@ VUES["base"] = {
         "Commande : jamais supprimée ; chaque changement de statut écrit historique_statuts (qui, quand, motif).",
         "WhatsApp (J08) : un numéro appartient à une seule boutique ; une conversation par client et par numéro ; les messages suivent leur conversation.",
         "Envoi (J09) : une ligne de file par message à envoyer ; les arrêts d'un numéro sont gardés dans restrictions_numero ; les valeurs du PDF vivent dans le code de réglages.",
+        "Conversations (J10) : relances fixes rattachées à la commande ; alertes = la cloche, une seule ouverte par type et objet.",
     ],
 }
