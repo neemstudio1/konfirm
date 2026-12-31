@@ -316,8 +316,12 @@ def prochain_creneau(n: Numero, d: Demande, maintenant: datetime, alea: Alea) ->
         fenetre_jour = [x for x in toutes if t - timedelta(hours=24) < x <= t]
         if duree_envoi([*fenetre_jour, t]) > R.DUREE_ENVOI_JOUR:
             t, motif = min(fenetre_jour) + timedelta(hours=24, microseconds=1), "regle_17"
-        # De 8 h à 21 h, heure du client (16).
-        plage = dans_la_plage(t, d.fuseau)
+        # De 8 h à 21 h, heure du client, pour les premiers messages et les relances (16). Une
+        # réponse dans l'heure au message du client n'en est pas une : elle part sans attendre.
+        dans_l_echange = (
+            d.message_client_le is not None and t <= d.message_client_le + R.REPONSE_DANS_L_ECHANGE
+        )
+        plage = t if dans_l_echange else dans_la_plage(t, d.fuseau)
         if plage > t:
             t, motif = plage, "regle_16"
         if t == avant:

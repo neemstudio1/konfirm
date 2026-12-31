@@ -283,6 +283,22 @@ def test_regle_16_aucun_envoi_a_22_h_heure_du_client() -> None:
     assert tot.a == T0.replace(hour=8)
 
 
+def test_regle_16_une_reponse_au_client_part_meme_avant_8_h() -> None:
+    # Le client écrit à 6 h 31 (Abidjan) : la réponse part de suite, pas à 8 h.
+    a_6h31 = T0.replace(hour=6, minute=31)
+    reponse = prochain_creneau(
+        ancien(), Demande(ABIDJAN, message_client_le=a_6h31), a_6h31 + s(30), AleaMin()
+    )
+    assert reponse.a == a_6h31 + s(30)
+    assert reponse.motif != "regle_16"
+    # Plus d'une heure après son message, ce n'est plus une réponse : on attend 8 h.
+    tard = prochain_creneau(
+        ancien(), Demande(ABIDJAN, message_client_le=T0.replace(hour=5)), a_6h31, AleaMin()
+    )
+    assert tard.a == T0.replace(hour=8)
+    assert tard.motif == "regle_16"
+
+
 def test_regle_17_six_heures_d_envoi_par_jour() -> None:
     # un envoi toutes les 10 min depuis 6 h : une seule période de 6 h
     envois = [Envoi(T0 - timedelta(minutes=10 * i)) for i in range(37)]

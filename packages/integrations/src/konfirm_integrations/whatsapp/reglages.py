@@ -39,7 +39,9 @@ PAUSE_SERIE_MIN = (5, 15)  # règle 14 : pause de 5 à 15 min…
 TAILLE_SERIE = (10, 15)  # … tous les 10 à 15 messages
 PAUSES_HORS_LIGNE_JOUR = (1, 2)  # règle 15 : 1 à 2 fois par jour…
 DUREE_HORS_LIGNE_MIN = (10, 30)  # … de 10 à 30 min
-HEURE_DEBUT, HEURE_FIN = 8, 21  # règle 16 : envois de 8 h à 21 h, heure du client
+# Règle 16 : premiers messages et relances de 8 h à 21 h, heure du client. Une réponse dans
+# l'heure au message du client (REPONSE_DANS_L_ECHANGE) part à toute heure.
+HEURE_DEBUT, HEURE_FIN = 8, 21
 DUREE_ENVOI_JOUR = timedelta(hours=6)  # règle 17 : 6 h d'envoi au plus sur 24 h
 # Règle 17 : deux envois à moins de 15 min font partie de la même période d'envoi (choix Konfirm).
 COUPURE_PERIODE = timedelta(minutes=15)
@@ -85,8 +87,8 @@ MOTS_A_RISQUE = ("gratuit", "promo", "gagnez", "urgent", "carte bancaire")  # r�
 SANS_REPONSE_MAX_PAR_COMMANDE = 3  # règle 37
 MESSAGES_CLIENT_SILENCIEUX_JOUR = 2  # règle 38
 # Règle 38 : un message est « à un client silencieux » s'il part plus d'1 h après le dernier
-# message du client (ou s'il n'a jamais écrit) ; nos réponses dans l'heure n'en sont pas (choix
-# Konfirm).
+# message du client (ou s'il n'a jamais écrit) ; nos réponses dans l'heure n'en sont pas, et
+# elles échappent à la plage horaire de la règle 16 (choix Konfirm).
 REPONSE_DANS_L_ECHANGE = timedelta(hours=1)
 RELANCES_MAX = 1  # règle 39 : une seule relance…
 RELANCE_APRES = timedelta(hours=4)  # … au moins 4 h après le premier message
