@@ -211,6 +211,56 @@ def test_ignore_groupes_et_messages_envoyes_par_soi(env: Env) -> None:
     assert env.lignes("select id from messages") == []
 
 
+def depuis_le_telephone(env: Env, ident: str, vers: str = "2250707123456@c.us") -> dict[str, Any]:
+    evenement = env.message(
+        "2250700000099@c.us", ident, fromMe=True, to=vers, body="Je te rappelle"
+    )
+    return {**evenement, "event": "message.any"}
+
+
+def test_reponse_ecrite_depuis_le_telephone_affichee_et_agent_se_tait(env: Env) -> None:
+    assert env.recevoir(env.message("2250707123456@c.us")).resultat == "message"
+    assert env.recevoir(depuis_le_telephone(env, "true_m2")).resultat == "message"
+    assert env.recevoir(depuis_le_telephone(env, "true_m2")).resultat == "doublon"
+    dernier = env.lignes(
+        "select auteur::text, contenu, statut_envoi, envoye_le is not null as parti"
+        " from messages where auteur = 'humain'"
+    )
+    assert dernier == [
+        {"auteur": "humain", "contenu": "Je te rappelle", "statut_envoi": "envoye", "parti": True}
+    ]
+    assert env.lignes("select reprise_en_main from conversations") == [{"reprise_en_main": True}]
+
+
+def test_echo_de_nos_envois_et_discussions_personnelles_ignores(env: Env) -> None:
+    assert env.recevoir(env.message("2250707123456@c.us")).resultat == "message"
+    # Un message envoyé par Konfirm revient en écho : déjà là (identifiant WAHA rangé).
+    with psycopg.connect(env.url, autocommit=True) as cx:
+        cx.execute(
+            "insert into messages (conversation_id, auteur, type, contenu, statut_envoi,"
+            " envoye_le, ref_externe, cle_idempotence) select id, 'agent', 'texte', 'Bonjour',"
+            " 'envoye', now(), 'true_a', 'k1' from conversations"
+        )
+        # … ou pendant l'envoi, avant que l'identifiant soit rangé.
+        cx.execute(
+            "insert into messages (conversation_id, auteur, type, contenu, statut_envoi,"
+            " cle_idempotence) select id, 'agent', 'texte', 'Tu confirmes ?', 'en_file', 'k2'"
+            " from conversations"
+        )
+        cx.execute(
+            "insert into file_envoi (message_id, envoyer_apres, derniere_erreur)"
+            " select id, now(), 'envoi_commence' from messages where cle_idempotence = 'k2'"
+        )
+    assert env.recevoir(depuis_le_telephone(env, "true_a")).resultat == "doublon"
+    assert env.recevoir(depuis_le_telephone(env, "true_b")).resultat == "doublon"
+    # Une discussion personnelle du téléphone n'entre pas dans Konfirm.
+    personnel = depuis_le_telephone(env, "true_c", "2250101010101@c.us")
+    assert env.recevoir(personnel).resultat == "ignore"
+    assert env.lignes("select count(*) as n from messages where auteur = 'humain'") == [{"n": 0}]
+    assert len(env.lignes("select id from clients")) == 1
+    assert env.lignes("select reprise_en_main from conversations") == [{"reprise_en_main": False}]
+
+
 def test_vocal_et_position(env: Env) -> None:
     url = "http://waha:3000/api/files/kola/m9.oga"
     env.waha.fichiers[url] = Fichier(b"OggS...", "audio/ogg")

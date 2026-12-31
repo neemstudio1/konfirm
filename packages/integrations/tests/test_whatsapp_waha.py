@@ -48,6 +48,18 @@ def evenement(payload: dict[str, Any], event: str = "message") -> dict[str, Any]
     return {"id": "evt_1", "event": event, "session": "kabc", "payload": payload}
 
 
+def test_message_ecrit_depuis_le_telephone_connecte() -> None:
+    lu = lire_evenement(evenement(
+        {"id": "true_A", "from": "2250700000099@c.us", "to": "2250707123456@c.us",
+         "fromMe": True, "body": "ok", "timestamp": 1},
+        "message.any",
+    ))  # fmt: skip
+    assert isinstance(lu.contenu, MessageRecu)
+    assert lu.contenu.de == "2250707123456@c.us" and lu.contenu.de_moi and lu.contenu.texte == "ok"
+    recu = lire_evenement(evenement({"id": "m1", "from": "1@lid", "body": "Oui"}, "message.any"))
+    assert isinstance(recu.contenu, MessageRecu) and not recu.contenu.de_moi
+
+
 def test_lecture_des_messages() -> None:
     texte = lire_evenement(evenement({"id": "m1", "from": "1@lid", "body": "Oui", "timestamp": 1}))
     assert isinstance(texte.contenu, MessageRecu)
@@ -112,7 +124,7 @@ def test_creation_de_session_avec_webhook_signe_et_cle_api() -> None:
     assert corps["config"]["metadata"] == {"numero_id": "n1"}
     crochet = corps["config"]["webhooks"][0]
     assert crochet["url"] == "http://api:8000/x" and crochet["hmac"] == {"key": CLE}
-    assert crochet["events"] == ["message", "session.status", "message.ack"]
+    assert crochet["events"] == ["message.any", "session.status", "message.ack"]
 
 
 def test_qr_etat_lid_et_fichiers() -> None:

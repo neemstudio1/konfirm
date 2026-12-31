@@ -25,7 +25,8 @@ from konfirm_integrations.whatsapp.evenements import (
 )
 
 # message.ack : les coches (livré, lu) de nos messages, pour les règles 47 et 48.
-EVENEMENTS = ["message", "session.status", "message.ack"]
+# message.any : les messages reçus et ceux écrits depuis le téléphone connecté (J10).
+EVENEMENTS = ["message.any", "session.status", "message.ack"]
 DELAI = httpx.Timeout(15.0, connect=5.0)
 _CODE_WHATSAPP = re.compile(r"\berror\s*(463|475)\b", re.I)
 

@@ -287,13 +287,13 @@ def test_regle_16_une_reponse_au_client_part_meme_avant_8_h() -> None:
     # Le client écrit à 6 h 31 (Abidjan) : la réponse part de suite, pas à 8 h.
     a_6h31 = T0.replace(hour=6, minute=31)
     reponse = prochain_creneau(
-        ancien(), Demande(ABIDJAN, message_client_le=a_6h31), a_6h31 + s(30), AleaMin()
+        ancien(), Demande(ABIDJAN, client_ecrit_le=a_6h31), a_6h31 + s(30), AleaMin()
     )
     assert reponse.a == a_6h31 + s(30)
     assert reponse.motif != "regle_16"
     # Plus d'une heure après son message, ce n'est plus une réponse : on attend 8 h.
     tard = prochain_creneau(
-        ancien(), Demande(ABIDJAN, message_client_le=T0.replace(hour=5)), a_6h31, AleaMin()
+        ancien(), Demande(ABIDJAN, client_ecrit_le=T0.replace(hour=5)), a_6h31, AleaMin()
     )
     assert tard.a == T0.replace(hour=8)
     assert tard.motif == "regle_16"

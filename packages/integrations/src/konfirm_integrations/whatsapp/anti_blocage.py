@@ -93,6 +93,9 @@ class Demande:
     nouvelle: bool = False  # on ouvre la conversation (règles 1 et 11)
     inconnu: bool = False  # le client ne nous a jamais écrit (règle 8)
     message_client_le: datetime | None = None  # on répond à ce message (règle 22)
+    # Dernier message du client, même si on lui a déjà répondu ou si une réponse attend en file :
+    # dans l'heure qui suit, nos messages ne sont ni premiers messages ni relances (règle 16).
+    client_ecrit_le: datetime | None = None
     affilee: bool = False  # 2e message d'affilée dans la conversation (règle 27)
     au_plus_tot: datetime | None = None
 
@@ -319,7 +322,7 @@ def prochain_creneau(n: Numero, d: Demande, maintenant: datetime, alea: Alea) ->
         # De 8 h à 21 h, heure du client, pour les premiers messages et les relances (16). Une
         # réponse dans l'heure au message du client n'en est pas une : elle part sans attendre.
         dans_l_echange = (
-            d.message_client_le is not None and t <= d.message_client_le + R.REPONSE_DANS_L_ECHANGE
+            d.client_ecrit_le is not None and t <= d.client_ecrit_le + R.REPONSE_DANS_L_ECHANGE
         )
         plage = t if dans_l_echange else dans_la_plage(t, d.fuseau)
         if plage > t:
