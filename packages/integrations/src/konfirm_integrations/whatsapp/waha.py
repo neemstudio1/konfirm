@@ -6,6 +6,7 @@ par numéro, créée avec l'organisation et le numéro dans ses métadonnées, e
 """
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -15,18 +16,44 @@ import httpx
 from konfirm_integrations.whatsapp.evenements import (
     EtatSession,
     Evenement,
+    Limites,
     Refus,
     lire_evenement,
+    lire_limites,
     telephone_de,
     verifier_signature,
 )
 
-EVENEMENTS = ["message", "session.status"]
+# message.ack : les coches (livré, lu) de nos messages, pour les règles 47 et 48.
+EVENEMENTS = ["message", "session.status", "message.ack"]
 DELAI = httpx.Timeout(15.0, connect=5.0)
+_CODE_WHATSAPP = re.compile(r"\berror\s*(463|475)\b", re.I)
 
 
 class EchecWaha(Exception):
-    """WAHA injoignable ou réponse inattendue (jamais de clé dans le message)."""
+    """WAHA injoignable ou réponse inattendue (jamais de clé dans le message).
+
+    `incertain` : la demande a pu arriver (délai dépassé après l'envoi) ; un message peut donc
+    être parti. On ne le renvoie jamais (pas de doublon).
+    """
+
+    def __init__(
+        self, message: str, code: int | None = None, corps: str = "", incertain: bool = False
+    ) -> None:
+        super().__init__(message)
+        self.code, self.corps, self.incertain = code, corps[:2000], incertain
+
+    @property
+    def motif(self) -> str:
+        """Le motif à retenir : erreur_463, erreur_475, erreur_401, 403, 429, incertain, autre."""
+        trouve = _CODE_WHATSAPP.search(self.corps)
+        if trouve:
+            return f"erreur_{trouve.group(1)}"
+        if self.code in (401, 403, 429):
+            return f"erreur_{self.code}"
+        if self.incertain:
+            return "incertain"
+        return "injoignable" if self.code is None else "autre"
 
 
 @dataclass(frozen=True)
@@ -57,12 +84,18 @@ class Waha:
                 timeout=DELAI,
                 **kw,
             )
-        except httpx.HTTPError as e:
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:  # rien n'est parti
             raise EchecWaha(f"WAHA injoignable ({type(e).__name__})") from None
+        except httpx.HTTPError as e:  # la demande a pu arriver
+            raise EchecWaha(f"WAHA sans réponse ({type(e).__name__})", incertain=True) from None
         if reponse.status_code == 404 and accepter_404:
             return None
         if reponse.status_code >= 400:
-            raise EchecWaha(f"WAHA a répondu {reponse.status_code} à {methode} {chemin}")
+            raise EchecWaha(
+                f"WAHA a répondu {reponse.status_code} à {methode} {chemin.split('?')[0]}",
+                code=reponse.status_code,
+                corps=reponse.text,
+            )
         return reponse
 
     @staticmethod
@@ -116,7 +149,53 @@ class Waha:
             return False
         return True
 
+    # --- Attitude humaine (règles 21-26) -------------------------------------------------------
+
+    async def vu(self, session: str, destinataire: str) -> None:
+        """Marque comme lus les messages du client (« vu », règle 21)."""
+        await self._appel(
+            "POST", "/api/sendSeen", json={"session": session, "chatId": destinataire}
+        )
+
+    async def ecrire(self, session: str, destinataire: str, en_cours: bool) -> None:
+        """« En train d'écrire… » (règles 23 à 25)."""
+        chemin = "/api/startTyping" if en_cours else "/api/stopTyping"
+        await self._appel("POST", chemin, json={"session": session, "chatId": destinataire})
+
+    async def presence(self, session: str, en_ligne: bool) -> None:
+        """En ligne seulement autour des envois (règle 26)."""
+        await self._appel(
+            "POST",
+            f"/api/{quote(session, safe='')}/presence",
+            json={"presence": "online" if en_ligne else "offline"},
+        )
+
+    async def limites(self, session: str) -> Limites | None:
+        """Plafonnement (messageCapping) et blocage des nouveaux contacts (reachoutTimelock)."""
+        nom = quote(session, safe="")
+        capping = self._json(
+            await self._appel("GET", f"/api/sessions/{nom}/capping", accepter_404=True)
+        )
+        verrou = self._json(
+            await self._appel("GET", f"/api/sessions/{nom}/timelock", accepter_404=True)
+        )
+        return lire_limites({"messageCapping": capping, "reachoutTimelock": verrou})
+
     # --- Propres au mode QR -------------------------------------------------------------------
+
+    @staticmethod
+    def _config(cle_hmac: str, metadonnees: dict[str, str], url_webhook: str) -> dict[str, Any]:
+        return {
+            "metadata": metadonnees,
+            "webhooks": [
+                {
+                    "url": url_webhook,
+                    "events": EVENEMENTS,
+                    "hmac": {"key": cle_hmac},
+                    "retries": {"policy": "exponential", "delaySeconds": 2, "attempts": 6},
+                }
+            ],
+        }
 
     async def creer_session(
         self, session: str, metadonnees: dict[str, str], url_webhook: str
@@ -129,19 +208,24 @@ class Waha:
             json={
                 "name": session,
                 "start": True,
-                "config": {
-                    "metadata": metadonnees,
-                    "webhooks": [
-                        {
-                            "url": url_webhook,
-                            "events": EVENEMENTS,
-                            "hmac": {"key": self.cle_hmac},
-                            "retries": {"policy": "exponential", "delaySeconds": 2, "attempts": 6},
-                        }
-                    ],
-                },
+                "config": self._config(self.cle_hmac, metadonnees, url_webhook),
             },
         )
+
+    async def actualiser_webhook(
+        self, session: str, metadonnees: dict[str, str], url_webhook: str
+    ) -> bool:
+        """Remet la configuration du webhook à jour (événements ajoutés depuis). WAHA redémarre
+        la session : à faire seulement lors d'une reconnexion. False si elle n'existe pas."""
+        if not self.cle_hmac:
+            raise EchecWaha("clé HMAC des webhooks absente")
+        reponse = await self._appel(
+            "PUT",
+            f"/api/sessions/{quote(session, safe='')}",
+            json={"config": self._config(self.cle_hmac, metadonnees, url_webhook)},
+            accepter_404=True,
+        )
+        return reponse is not None
 
     async def relancer(self, session: str) -> bool:
         """Repart de zéro pour afficher un nouveau QR. False si la session n'existe pas."""

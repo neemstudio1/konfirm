@@ -235,9 +235,12 @@ def test_de_bout_en_bout_par_la_file(base: Base, monkeypatch: pytest.MonkeyPatch
 
     asyncio.run(derouler())
     lire_config.cache_clear()
-    assert base.lignes("select status::text as s from taches.procrastinate_jobs") == [
-        {"s": "succeeded"}
-    ]
+    # seulement la tâche d'ingestion (les tâches périodiques d'envoi tournent aussi, J09)
+    requete = (
+        "select status::text as s from taches.procrastinate_jobs"
+        " where task_name = 'ingerer_commande'"
+    )
+    assert base.lignes(requete) == [{"s": "succeeded"}]
     assert len(base.lignes("select id from commandes")) == 1
     assert base.lignes("select traite_le is not null as fait from webhooks_recus") == [
         {"fait": True}

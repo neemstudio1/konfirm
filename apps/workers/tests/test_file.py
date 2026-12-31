@@ -21,5 +21,8 @@ def test_une_tache_est_executee(url_bd: str, monkeypatch: pytest.MonkeyPatch) ->
     asyncio.run(derouler())
     lire_config.cache_clear()
     with psycopg.connect(url_bd) as cx:
-        statuts = cx.execute("select status::text from taches.procrastinate_jobs").fetchall()
+        # seulement la tâche de vérification (les tâches périodiques d'envoi tournent aussi)
+        statuts = cx.execute(
+            "select status::text from taches.procrastinate_jobs where task_name = 'verification'"
+        ).fetchall()
     assert statuts == [("succeeded",)]

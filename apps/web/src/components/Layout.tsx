@@ -1,6 +1,6 @@
 // Coquille de l'application : menu, en-tête, sous-onglets. Portée de
 // prototype/source/src/components/Layout.tsx, sans ce qui dépend de modules à venir
-// (recherche, filtres, notifications, Kolis, organisation, forfait).
+// (recherche, filtres, Kolis, organisation, forfait). La cloche arrive avec J10.
 import {
   ArrowRight,
   Check,
@@ -19,6 +19,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { NOMS_ROLES, useSession } from '../lib/session'
 import { useTheme } from '../lib/theme'
 import { NAV, QUICK, SAISIE, TABS } from '../navigation'
+import { Cloche } from './cloche'
 import { cx, Drawer, Select } from './ui'
 
 const CLE_MENU = 'konfirm.navClosed'
@@ -288,6 +289,7 @@ export default function Layout() {
             <Menu size={18} />
           </button>
           <div className="flex-1" />
+          <Cloche />
           <Compte />
           <PageHelpButton />
           <button

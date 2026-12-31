@@ -126,8 +126,8 @@ class Env:
         }
 
     def alertes(self) -> list[str]:
-        requete = "select action from journal_audit where acteur = 'systeme' order by id"
-        return [r["action"] for r in self.lignes(requete)]
+        # la cloche (J10) ; triées par nom : deux alertes d'une même transaction ont la même heure
+        return sorted(r["type"] for r in self.lignes("select type from alertes"))
 
 
 @pytest.fixture
@@ -235,7 +235,8 @@ def test_vocal_et_position(env: Env) -> None:
 def test_numero_deconnecte_passe_deconnecte_et_alerte(env: Env) -> None:
     assert env.recevoir(env.statut("FAILED")).resultat == "statut"
     assert env.lignes("select statut from numeros_whatsapp") == [{"statut": "deconnecte"}]
-    assert env.alertes() == ["whatsapp_deconnecte"]
+    # J09 : FAILED = arrêt immédiat, jusqu'à une intervention
+    assert env.alertes() == ["whatsapp_arret", "whatsapp_deconnecte"]
     # reconnecté : connecté de nouveau, sans alerte de plus
     assert env.recevoir(env.statut("WORKING", "2250700000099@c.us")).resultat == "statut"
     n = env.lignes("select statut, connecte_le from numeros_whatsapp")[0]
@@ -244,7 +245,7 @@ def test_numero_deconnecte_passe_deconnecte_et_alerte(env: Env) -> None:
     with psycopg.connect(env.url, autocommit=True) as cx:
         cx.execute("update numeros_whatsapp set statut = 'en_attente'")
     env.recevoir(env.statut("STOPPED"))
-    assert env.alertes() == ["whatsapp_deconnecte"]
+    assert env.alertes() == ["whatsapp_arret", "whatsapp_deconnecte"]
 
 
 def test_mauvais_numero_scanne_coupe_tout_de_suite(env: Env) -> None:
@@ -257,5 +258,7 @@ def test_mauvais_numero_scanne_coupe_tout_de_suite(env: Env) -> None:
 def test_passkey_comptee(env: Env) -> None:
     env.recevoir(env.statut("PASSKEY_REQUIRED"))
     env.recevoir(env.statut("PASSKEY_REQUIRED"))
-    assert env.alertes() == ["whatsapp_passkey", "whatsapp_passkey"]
+    # une seule alerte ouverte dans la cloche, qui compte les demandes (J10)
+    assert env.alertes() == ["whatsapp_passkey"]
+    assert env.lignes("select details from alertes")[0]["details"]["fois"] == 2
     assert env.lignes("select statut from numeros_whatsapp") == [{"statut": "connecte"}]

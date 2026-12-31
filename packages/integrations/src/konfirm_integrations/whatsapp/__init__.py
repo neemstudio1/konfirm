@@ -6,8 +6,10 @@
 
 from konfirm_integrations.whatsapp.adaptateur import AdaptateurWhatsApp
 from konfirm_integrations.whatsapp.evenements import (
+    AccuseReception,
     ChangementStatut,
     Evenement,
+    Limites,
     MessageRecu,
     Refus,
     lire_evenement,
@@ -15,9 +17,11 @@ from konfirm_integrations.whatsapp.evenements import (
 )
 
 __all__ = [
+    "AccuseReception",
     "AdaptateurWhatsApp",
     "ChangementStatut",
     "Evenement",
+    "Limites",
     "MessageRecu",
     "Refus",
     "lire_evenement",

@@ -1,5 +1,6 @@
 // Connexion WhatsApp (J08) : les numéros que l'agent utilise, connectés par QR code (WAHA).
 // Le navigateur ne parle jamais à WAHA : le QR, l'état et les réglages passent par l'API.
+// J09 : santé d'envoi de chaque numéro (chauffe, quotas sur 24 h, arrêts), calculée par l'API.
 import { useCallback, useEffect, useState } from 'react'
 import {
   BadgeCheck,
@@ -47,6 +48,20 @@ type Numero = {
   sante: number
   connecte_le: string | null
   envoyes_aujourdhui: number
+  en_file: number
+  envoi: Envoi
+}
+type Restriction = { id: string; type: string; motif: string; fin: string | null }
+type Envoi = {
+  age_jours: number | null
+  palier: number
+  palier_max: number
+  prochain_palier_le: string | null
+  nouveaux_24h: number
+  nouveaux_max: number
+  envoyes_max: number
+  par_heure_max: number
+  restriction: Restriction | null
 }
 type BoutiqueCouverte = { id: string; nom: string; connectes: number }
 type Liste = { numeros: Numero[]; boutiques: BoutiqueCouverte[] }
@@ -64,6 +79,38 @@ type Connexion = {
   qr?: string
   numero_scanne?: string
 }
+
+// Arrêts posés par la protection anti-blocage (PDF du 13 déc. 2026, règles 46 à 55, WAHA).
+const ARRETS: Record<string, string> = {
+  arret: 'Envois arrêtés',
+  retrait: 'Numéro retiré 7 jours',
+  repos: 'Numéro au repos',
+  sans_nouveaux: 'Pas de nouveaux clients',
+  ralentir: 'Envois ralentis de moitié',
+  reprise: 'Reprise à 50 %',
+}
+const MOTIFS: Record<string, string> = {
+  regle_46: 'trop peu de nouveaux clients répondent',
+  regle_47: 'trop de messages ne sont pas livrés',
+  regle_48: 'des messages restent à une coche',
+  regle_49: 'des clients ont dit stop',
+  regle_50: 'la session se déconnecte trop souvent',
+  erreur_401: 'WhatsApp a refusé l’envoi (erreur 401)',
+  erreur_403: 'WhatsApp a refusé l’envoi (erreur 403)',
+  erreur_429: 'trop d’envois d’un coup pour WhatsApp',
+  erreur_463: 'WhatsApp bloque les nouveaux contacts',
+  erreur_475: 'WhatsApp a plafonné les messages',
+  capping: 'WhatsApp a plafonné les messages',
+  capping_avertissement: 'avertissement de WhatsApp sur le volume',
+  session_failed: 'la session WhatsApp a échoué',
+}
+const quand = (d: string) =>
+  new Date(d).toLocaleString('fr-FR', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
 
 const STATUTS: Record<StatutNumero, { l: string; c: string }> = {
   connecte: { l: 'Connecté', c: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' },
@@ -493,12 +540,19 @@ export default function WhatsApp() {
   const boutiques = liste.donnees?.boutiques ?? []
   const actifs = S.filter((s) => s.statut === 'connecte').length
   const envoyes = S.reduce((a, s) => a + s.envoyes_aujourdhui, 0)
-  const plafond = S.reduce((a, s) => a + s.plafond_jour, 0)
+  const plafond = S.reduce((a, s) => a + s.envoi.envoyes_max, 0)
   const sansNumero = boutiques.filter((b) => b.connectes === 0)
 
   const pause = async (s: Numero, oui: boolean) => {
     if (await envoyer(`/whatsapp/numeros/${s.id}`, { methode: 'PATCH', corps: { pause: oui } })) {
       toast(oui ? 'Envois en pause sur ce numéro' : 'Envois repris')
+      liste.recharger()
+    }
+  }
+  const lever = async (s: Numero, r: Restriction) => {
+    const url = `/whatsapp/numeros/${s.id}/restrictions/${r.id}/lever`
+    if (await envoyer(url, { methode: 'POST' })) {
+      toast('Envois relancés sur ce numéro')
       liste.recharger()
     }
   }
@@ -541,7 +595,7 @@ export default function WhatsApp() {
           </span>
         </Card>
         <Card className="flex flex-col gap-1.5 p-4">
-          <span className="text-xs font-medium text-muted">Messages envoyés aujourd’hui</span>
+          <span className="text-xs font-medium text-muted">Messages envoyés sur 24 h</span>
           <span className="text-[26px] font-bold">
             {envoyes} <span className="text-sm font-medium text-muted">/ {plafond}</span>
           </span>
@@ -612,15 +666,31 @@ export default function WhatsApp() {
                 Session déconnectée. L’agent n’envoie plus rien sur ce numéro.
               </div>
             )}
+            {s.envoi.restriction && (
+              <Arret
+                r={s.envoi.restriction}
+                gerer={gerer}
+                onLever={() => s.envoi.restriction && void lever(s, s.envoi.restriction)}
+              />
+            )}
             <div className="grid grid-cols-1 gap-3 text-[12.5px] sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
                 <span className="flex flex-wrap items-baseline justify-between gap-x-2 text-muted">
-                  Envoyés aujourd’hui
+                  Envoyés sur 24 h
                   <b className="text-ink">
-                    {s.envoyes_aujourdhui} / {s.plafond_jour}
+                    {s.envoyes_aujourdhui} / {s.envoi.envoyes_max}
                   </b>
                 </span>
-                <Barre v={s.envoyes_aujourdhui} max={s.plafond_jour} alerte />
+                <Barre v={s.envoyes_aujourdhui} max={s.envoi.envoyes_max} alerte />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <span className="flex flex-wrap items-baseline justify-between gap-x-2 text-muted">
+                  Nouveaux clients sur 24 h
+                  <b className="text-ink">
+                    {s.envoi.nouveaux_24h} / {s.envoi.nouveaux_max}
+                  </b>
+                </span>
+                <Barre v={s.envoi.nouveaux_24h} max={Math.max(s.envoi.nouveaux_max, 1)} alerte />
               </div>
               <div className="flex flex-col gap-1.5">
                 <span className="flex flex-wrap items-baseline justify-between gap-x-2 text-muted">
@@ -637,14 +707,35 @@ export default function WhatsApp() {
                 </span>
                 <Barre v={s.sante} max={100} />
               </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-muted">Chauffe du numéro</span>
-                <b>—</b>
+              <div className="flex flex-col gap-1.5">
+                <span className="flex flex-wrap items-baseline justify-between gap-x-2 text-muted">
+                  Chauffe du numéro
+                  <b className="text-ink">
+                    palier {s.envoi.palier} / {s.envoi.palier_max}
+                  </b>
+                </span>
+                <Barre v={s.envoi.palier} max={s.envoi.palier_max} />
+                <span className="text-xs text-muted">
+                  {s.envoi.age_jours === null
+                    ? 'Démarre à la première connexion'
+                    : `Jour ${s.envoi.age_jours}${
+                        s.envoi.prochain_palier_le
+                          ? ` · palier suivant possible le ${quand(s.envoi.prochain_palier_le)}`
+                          : ''
+                      }`}
+                </span>
               </div>
               <div className="flex flex-col gap-1">
                 <span className="text-muted">Délai entre messages</span>
                 <b>
                   {s.delai_min_s} à {s.delai_max_s} s, aléatoire
+                </b>
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="text-muted">En file d’envoi</span>
+                <b>
+                  {s.en_file} message{s.en_file > 1 ? 's' : ''} · {s.envoi.par_heure_max} par heure
+                  au plus
                 </b>
               </div>
             </div>
@@ -705,19 +796,19 @@ export default function WhatsApp() {
           {[
             [
               'Délais aléatoires et indicateur « en train d’écrire »',
-              'Les messages ne partent jamais en rafale, l’agent « tape » avant d’envoyer.',
+              '45 à 120 s entre deux nouveaux clients, 8 à 30 s dans une conversation, jamais moins de 5 s. L’agent « tape » avant chaque message, de 8 h à 21 h à l’heure du client.',
             ],
             [
-              'Limite quotidienne et chauffe progressive',
-              'Un nouveau numéro démarre bas et monte d’un palier par jour au plus.',
+              'Chauffe progressive',
+              'Aucun nouveau client les 3 premiers jours, puis 5, 15, 30, 50 et 80 par jour au plus, 300 messages par jour au maximum. Un palier par jour au plus.',
             ],
             [
               'Uniquement des clients qui ont commandé',
-              'Pas de prospection : chaque message répond à une commande réelle.',
+              'Pas de prospection, pas de premier message sur une commande de plus de 72 h, jamais deux fois le même texte en 24 h.',
             ],
             [
               'Arrêt automatique',
-              'Si plusieurs clients bloquent ou signalent le numéro, l’agent le met en pause et te prévient.',
+              'Si les clients répondent peu, disent stop ou si WhatsApp avertit, le numéro ralentit ou se repose 48 h, ses nouveaux clients passent sur un autre numéro, et tu es prévenu.',
             ],
           ].map(([t, d]) => (
             <div key={t} className="flex gap-2.5 text-[13px]">
@@ -737,8 +828,8 @@ export default function WhatsApp() {
           <p className="text-[13px] text-muted">
             Chaque numéro répond pour <b className="text-ink">une boutique</b>. Pour une commande,
             l’agent prend un numéro connecté de sa boutique ; s’il y en a plusieurs, celui qui a le
-            plus de marge sur sa limite du jour. Le client garde ensuite le même numéro pour toute
-            la conversation.
+            plus de marge sur sa limite du jour, et passe au suivant dès 80 % de la limite. Le
+            client garde ensuite le même numéro pour toute la conversation.
           </p>
           <p className="text-xs text-muted">
             Une session QR utilise un numéro WhatsApp classique : pas de boutons interactifs
@@ -783,5 +874,37 @@ export default function WhatsApp() {
         </p>
       </Modal>
     </>
+  )
+}
+
+// Un arrêt posé par la protection anti-blocage. Seul l’arrêt « jusqu’à intervention » (erreur
+// 401, 403, débit, session en échec) se relance à la main ; les autres se lèvent seuls.
+function Arret({ r, gerer, onLever }: { r: Restriction; gerer: boolean; onLever: () => void }) {
+  const grave = r.type === 'arret' || r.type === 'retrait' || r.type === 'repos'
+  return (
+    <div
+      className={cx(
+        'flex flex-col gap-2 rounded-xl p-3 text-[13px]',
+        grave
+          ? 'bg-red-500/10 text-red-700 dark:text-red-300'
+          : 'bg-amber-500/10 text-amber-800 dark:text-amber-200',
+      )}
+    >
+      <span className="flex items-start gap-2">
+        <TriangleAlert size={16} className="mt-0.5 shrink-0" />
+        <span>
+          <b>{ARRETS[r.type] ?? r.type}</b>
+          {r.fin ? ` jusqu’au ${quand(r.fin)}` : ' jusqu’à ton intervention'} :{' '}
+          {MOTIFS[r.motif] ?? r.motif}.
+          {!r.fin && ' Vérifie le numéro sur ton téléphone, puis relance les envois.'}
+        </span>
+      </span>
+      {gerer && r.type === 'arret' && !r.fin && (
+        <Button size="sm" className="self-start" onClick={onLever}>
+          <Play size={14} />
+          Relancer les envois
+        </Button>
+      )}
+    </div>
   )
 }

@@ -165,6 +165,7 @@ TABLES: dict[str, dict] = {
             ("objectif_livraison", "numeric(4,1)", "= 65"),
             ("seuil_confiance_agent", "numeric(3,2)", "= 0.75"),
             ("depense_ia_max_jour", "bigint", "= 5000"),
+            ("transcription_minutes_jour", "int", "= 60 · J10 · vocaux"),
         ],
     },
     "comptes_tresorerie": {
@@ -248,6 +249,7 @@ TABLES: dict[str, dict] = {
             ("villes", "text[]", "= {}"),
             ("sans_whatsapp", "boolean", "= false"),
             ("stop", "boolean", "= false · a écrit STOP"),
+            ("stop_le", "timestamptz?", "· J10 · date du STOP (règle 49)"),
             ("wa_lid", "text?", "· identifiant caché WhatsApp (@lid), J08"),
             ("cree_le", "timestamptz", "= maintenant"),
         ],
@@ -403,11 +405,15 @@ TABLES: dict[str, dict] = {
             ("sante", "smallint", "= 100"),
             ("session_waha", "text?", "{unique} · tiré par la base"),
             ("ref_cloud", "text?", "· V2 (API Meta), vide en V1"),
-            ("connecte_le", "timestamptz?", ""),
+            ("connecte_le", "timestamptz?", "· dernière connexion"),
+            ("chauffe_depuis", "timestamptz?", "· J09 · âge du numéro (règles 1-3), remis à zéro règle 55"),
+            ("palier", "smallint", "= 0 · J09 · palier de chauffe atteint (0 à 5)"),
+            ("palier_le", "timestamptz?", "· J09 · dernier changement (règles 5 et 20)"),
         ],
         "contraintes": [
             "unique (boutique_id, numero)",
             "statut : connecte, deconnecte, en_attente, pause",
+            "palier entre 0 et 5",
         ],
     },
     "conversations": {
@@ -437,11 +443,83 @@ TABLES: dict[str, dict] = {
             ("ref_externe", "text?", "· id du message chez WAHA"),
             ("cle_idempotence", "text?", "{unique}"),
             ("cree_le", "timestamptz", "= maintenant"),
+            ("envoye_le", "timestamptz?", "· J09 · heure réelle d'envoi (quotas, cadence)"),
+            ("duree_s", "int?", "· J10 · durée d'un vocal (plafond de transcription)"),
         ],
         "contraintes": [
             "type : texte, bouton, vocal, media, position, modele",
-            "statut_envoi : en_file, envoye, lu, echec",
+            "statut_envoi : en_file, envoye, livre, lu, echec (J09 : + livre, 2 coches)",
         ],
+    },
+    # ---- J09 ----
+    "file_envoi": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("message_id", "uuid", "{FK} {unique}"),
+            ("envoyer_apres", "timestamptz", "· heure prévue (cadence, 8 h-21 h client)"),
+            ("essais", "int", "= 0"),
+            ("verrou_jusqua", "timestamptz?", "· pris par un worker"),
+            ("derniere_erreur", "text?", "· sans téléphone ni secret"),
+        ],
+        "contraintes": [
+            "une ligne par message à envoyer ; retirée une fois envoyé (le fait reste dans messages)",
+            "numéro et organisation : par le message → conversation → numéro",
+        ],
+    },
+    "modeles_message": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("organisation_id", "uuid", "{FK}"),
+            ("usage", "text", "· premier_contact, relance, cloture…"),
+            ("langue", "text", "= 'fr'"),
+            ("texte", "text", "· une variante, 400 caractères max"),
+            ("approuve_meta", "boolean", "= false · V2 (API Meta)"),
+            ("nom_meta", "text?", "· V2, vide en V1"),
+        ],
+        "contraintes": ["plusieurs variantes par usage : jamais 2 textes identiques en 24 h (règle 29)"],
+    },
+    # ---- J10 ----
+    "relances_planifiees": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("commande_id", "uuid", "{FK}"),
+            ("type", "text", "· rappel_2h, relance_4h, report"),
+            ("etape", "smallint", "= 1"),
+            ("prevue_a", "timestamptz", "· calculée à l'heure locale du marché"),
+            ("envoyee_le", "timestamptz?", ""),
+            ("annulee_le", "timestamptz?", "· le client a répondu, STOP…"),
+        ],
+        "contraintes": [
+            "unique (commande_id, type, etape) : jamais deux fois",
+            "jamais supprimée : annulée (annulee_le)",
+        ],
+    },
+    "alertes": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("organisation_id", "uuid", "{FK}"),
+            ("type", "text", "· numero_deconnecte, humain_requis, annulations_en_serie…"),
+            ("gravite", "urgence", ""),
+            ("objet_type", "text?", "· numero_whatsapp, conversation, commande…"),
+            ("objet_id", "uuid?", "· ouvre la bonne page"),
+            ("details", "jsonb", "= {} · ce qu'affiche la cloche"),
+            ("vue_le", "timestamptz?", ""),
+            ("reglee_le", "timestamptz?", ""),
+            ("cree_le", "timestamptz", "= maintenant"),
+        ],
+        "contraintes": ["une seule alerte ouverte par (organisation, type, objet)"],
+    },
+    "restrictions_numero": {
+        "colonnes": [
+            ("id", "uuid", "{PK}"),
+            ("numero_id", "uuid", "{FK}"),
+            ("type", "text", "· ralentir, repos, reprise, retrait, sans_nouveaux, arret, pause"),
+            ("motif", "text", "· règle 46-50, erreur_401, erreur_463, capping…"),
+            ("debut", "timestamptz", "= maintenant"),
+            ("fin", "timestamptz?", "· vide : jusqu'à intervention (règle 51)"),
+            ("leve_le", "timestamptz?", "· levée à la main avant la fin"),
+        ],
+        "contraintes": ["jamais modifiée ni supprimée, sauf leve_le", "deux arrêts en 7 jours → retrait (règle 55)"],
     },
 }
 
@@ -458,6 +536,7 @@ ENUMS = {
     "auteur_statut": "humain, agent, livreur, import",
     "mode_whatsapp": "qr, cloud",
     "auteur_message": "client, agent, humain, systeme",
+    "urgence": "urgent, important, normal",
 }
 
 # Liens : (de, vers, carte côté « de », carte côté « vers », nom, genre).
@@ -501,6 +580,11 @@ LIENS = {
     "numeros_conversations": ("numeros_whatsapp", "conversations", "1", "0..*", "par", "simple"),
     "commandes_conversations": ("commandes", "conversations", "0..1", "0..*", "en cours", "simple"),
     "conversations_messages": ("conversations", "messages", "1", "0..*", "", "compo"),
+    "messages_file": ("messages", "file_envoi", "1", "0..1", "à envoyer", "compo"),
+    "org_modeles": ("organisations", "modeles_message", "1", "0..*", "", "compo"),
+    "numeros_restrictions": ("numeros_whatsapp", "restrictions_numero", "1", "0..*", "subit", "compo"),
+    "org_alertes": ("organisations", "alertes", "1", "0..*", "", "compo"),
+    "commandes_relances": ("commandes", "relances_planifiees", "1", "0..*", "", "compo"),
 }
 
 # Tables d'association rattachées à un lien (trait pointillé).

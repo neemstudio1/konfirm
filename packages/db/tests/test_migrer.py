@@ -18,6 +18,8 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
         "0009_pays_du_monde.sql",
         "0010_suivi_commandes.sql",
         "0011_whatsapp.sql",
+        "0012_envoi.sql",
+        "0013_alertes_relances.sql",
     ]
     assert migrer(url_bd) == []
     with psycopg.connect(url_bd) as cx:
@@ -36,6 +38,7 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
     # rien de technique dans le schéma exposé, et la RLS partout
     assert sorted(t[0] for t in tables) == [
         "agences",
+        "alertes",
         "boutique_marches",
         "boutiques",
         "clients",
@@ -43,6 +46,7 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
         "comptes_tresorerie",
         "conversations",
         "couts_marche",
+        "file_envoi",
         "historique_commandes_jour",
         "historique_statuts",
         "imports_shopify",
@@ -53,6 +57,7 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
         "marches",
         "membres",
         "messages",
+        "modeles_message",
         "niches",
         "notes_commande",
         "numeros_whatsapp",
@@ -60,6 +65,8 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
         "organisations",
         "produits",
         "reglages",
+        "relances_planifiees",
+        "restrictions_numero",
         "signalements_liste_noire",
         "transitaires",
         "utilisateurs",

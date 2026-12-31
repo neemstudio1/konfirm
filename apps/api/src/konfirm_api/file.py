@@ -14,6 +14,8 @@ import psycopg
 INGERER_COMMANDE = "ingerer_commande"
 IMPORTER_HISTORIQUE = "importer_historique"
 RECEVOIR_WHATSAPP = "recevoir_whatsapp"
+ENVOYER_WHATSAPP = "envoyer_whatsapp"
+REPONDRE_HUMAIN = "repondre_humain"
 
 
 async def choisir_schema(connexion: psycopg.AsyncConnection[Any]) -> None:

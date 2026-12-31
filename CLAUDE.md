@@ -115,6 +115,7 @@ Ordre chronologique. Ces décisions sont **acquises** : ne les remets pas en cau
 | 20 déc. | **Pas d'app Shopify publique** (M15 supprimé) : une simple connexion de la boutique (OAuth) remplace le webhook manuel. Pas de formulaire COD Konfirm ni de Shopify Billing. Stock mis à jour sur la boutique par l'API. Commandes incomplètes et événements vers Meta passent en phase 2 | Choix du dev associé : moins de travail, pas de relecture App Store |
 | 22 déc. | Connexion avec **Google** en plus de l'e-mail + mot de passe | Inscription plus rapide ; l'e-mail reste pour ceux qui n'ont pas de compte Google (confirmatrices, livreurs) |
 | 27 déc. | **Pas de Wasender** : le QR code passe par **WAHA**, hébergé par nous dans Docker (moteur GOWS) | Le coût ne dépend plus du nombre de numéros connectés |
+| 31 déc. | Transcription des vocaux : **ElevenLabs** (Speech to Text, modèle Scribe) ; plafond de minutes par organisation et par jour ; secours possible par une API au format d'OpenAI (Groq…) | Clé ElevenLabs déjà disponible ; ElevenLabs est aussi prévu pour la voix des appels (phase 2) |
 | En attente | Organisation agences / livreurs maison par pays | Idriss doit la préciser : **ne pas coder M7 avant** |
 
 ---
@@ -852,7 +853,7 @@ M3 · Webhook Shopify
 | Stockage et frais mensuels des agences dans le bénéfice | affichés, non déduits | Idriss |
 | Poids des 7 volets du score de santé | égaux | Idriss |
 | Nom et mascotte de l'assistant | Kolis | Idriss |
-| Fournisseur de transcription | — | Dev |
+| Fournisseur de transcription | ElevenLabs, modèle Scribe (tranché le 31 déc., voir section 2) | Dev |
 
 ---
 

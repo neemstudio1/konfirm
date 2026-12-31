@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, test } from 'vitest'
 import { AppRoutes } from './App'
 import type { Api } from './lib/api'
 import { Contexte, type ContexteSession, type Droit } from './lib/session'
+import { lienAlerte } from './components/cloche'
 import { NAV, QUICK, ROUTES, SAISIE } from './navigation'
 
 const TOUS: Droit[] = [
@@ -181,12 +182,138 @@ REPONSES['/whatsapp/numeros'] = {
       sante: 100,
       connecte_le: null,
       envoyes_aujourdhui: 0,
+      en_file: 3,
+      envoi: {
+        age_jours: 5,
+        palier: 1,
+        palier_max: 5,
+        prochain_palier_le: '2027-01-07T10:00:00Z',
+        nouveaux_24h: 2,
+        nouveaux_max: 5,
+        envoyes_max: 30,
+        par_heure_max: 5,
+        restriction: { id: 'r1', type: 'arret', motif: 'erreur_401', fin: null },
+      },
     },
   ],
   boutiques: [
     { id: 'b1', nom: 'Kola', connectes: 0 },
     { id: 'b2', nom: 'Lumio', connectes: 0 },
   ],
+}
+REPONSES['/conversations'] = [
+  {
+    id: 'c1',
+    non_lu: true,
+    reprise_en_main: false,
+    attend_humain: true,
+    client: 'Awa Koné',
+    telephone: '+2250707123456',
+    stop: false,
+    numero: 'Kola CI',
+    boutique: 'Kola',
+    commande: '1042',
+    statut: 'contactee',
+    dernier_auteur: 'client',
+    dernier_type: 'vocal',
+    dernier_texte: 'Oui, livrez-moi demain',
+    dernier_le: '2026-12-30T10:00:00Z',
+  },
+]
+REPONSES['/conversations/c1'] = {
+  conversation: {
+    id: 'c1',
+    client: 'Awa Koné',
+    telephone: '+2250707123456',
+    stop: false,
+    numero: 'Kola CI',
+    boutique: 'Kola',
+    reprise_en_main: false,
+    attend_humain: true,
+    non_lu: false,
+  },
+  messages: [
+    {
+      id: 'm1',
+      auteur: 'agent',
+      type: 'texte',
+      texte: 'Bonjour Awa, tu confirmes ta commande ?',
+      transcription: null,
+      latitude: null,
+      longitude: null,
+      duree_s: null,
+      statut_envoi: 'lu',
+      cree_le: '2026-12-30T09:00:00Z',
+      envoye_le: '2026-12-30T09:00:00Z',
+      prevu_le: null,
+    },
+    {
+      id: 'm2',
+      auteur: 'client',
+      type: 'vocal',
+      texte: null,
+      transcription: 'Oui, livrez-moi demain',
+      latitude: null,
+      longitude: null,
+      duree_s: 6,
+      statut_envoi: null,
+      cree_le: '2026-12-30T09:05:00Z',
+      envoye_le: null,
+      prevu_le: null,
+    },
+    {
+      id: 'm3',
+      auteur: 'client',
+      type: 'position',
+      texte: null,
+      transcription: null,
+      latitude: '5.360000',
+      longitude: '-4.008300',
+      duree_s: null,
+      statut_envoi: null,
+      cree_le: '2026-12-30T09:06:00Z',
+      envoye_le: null,
+      prevu_le: null,
+    },
+  ],
+  commande: {
+    id: 'o1',
+    numero: '1042',
+    statut: 'contactee',
+    motif: null,
+    montant: 15000,
+    unites: 1,
+    ville: 'Cocody',
+    produit: 'Crème éclat',
+  },
+  notes: [
+    { id: 'n1', texte: 'Appeler après 18 h', cree_le: '2026-12-30T08:00:00Z', auteur: 'Idriss' },
+  ],
+}
+REPONSES['/alertes'] = {
+  alertes: [
+    {
+      id: 'a1',
+      type: 'humain_requis',
+      gravite: 'important',
+      objet_type: 'conversation',
+      objet_id: 'c1',
+      details: {},
+      vue_le: null,
+      cree_le: '2026-12-30T09:10:00Z',
+    },
+    {
+      id: 'a2',
+      type: 'annulations_en_serie',
+      gravite: 'important',
+      objet_type: null,
+      objet_id: null,
+      details: { nombre: 6 },
+      vue_le: null,
+      cree_le: '2026-12-30T09:00:00Z',
+    },
+  ],
+  non_vues: 2,
 }
 const fausseApi: Api = async <T,>(chemin: string) => (REPONSES[chemin] ?? []) as T
 
@@ -338,6 +465,11 @@ describe('whatsapp', () => {
     expect(await screen.findByText('Kola · Côte d’Ivoire')).toBeTruthy()
     expect(screen.getByText('Déconnecté')).toBeTruthy()
     expect(screen.getByText(/Kola, Lumio : leurs commandes attendent/)).toBeTruthy()
+    // J09 : santé d'envoi calculée par l'API, et l'arrêt « jusqu'à intervention »
+    expect(screen.getByText('palier 1 / 5')).toBeTruthy()
+    expect(screen.getByText('2 / 5')).toBeTruthy()
+    expect(screen.getByText(/WhatsApp a refusé l’envoi \(erreur 401\)/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Relancer les envois/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Connecter un numéro/ }))
     fireEvent.click(await screen.findByRole('button', { name: /Scanner un QR code/ }))
     expect(screen.getByLabelText('Boutique')).toBeTruthy()
@@ -349,6 +481,51 @@ describe('whatsapp', () => {
     expect(await screen.findByText('Kola · Côte d’Ivoire')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Connecter un numéro/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Reconnecter/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Relancer les envois/ })).toBeNull()
+  })
+})
+
+const AVEC_COMMANDES: Droit[] = [...TOUS, 'commandes.voir', 'commandes.gerer']
+
+describe('conversations et cloche', () => {
+  test('boîte commune : vocal transcrit, position, commande, reprise en main', async () => {
+    ouvrir('/conversations', { droits: AVEC_COMMANDES })
+    expect(await screen.findByText('TRANSCRIPTION AUTOMATIQUE')).toBeTruthy()
+    expect(screen.getByText('Humain requis', { selector: 'span' })).toBeTruthy()
+    expect(screen.getAllByText('Oui, livrez-moi demain').length).toBe(2) // liste et bulle
+    expect(screen.getByTitle('Position du client')).toBeTruthy()
+    expect(screen.getByText('Appeler après 18 h')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Reprendre la main/ })).toBeTruthy()
+    expect(screen.getByLabelText('Message')).toBeTruthy()
+  })
+
+  test('sans le droit de gérer : on lit, on n’écrit pas', async () => {
+    ouvrir('/conversations', { droits: ['commandes.voir'] })
+    expect(await screen.findByText('TRANSCRIPTION AUTOMATIQUE')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Reprendre la main/ })).toBeNull()
+    expect(screen.queryByLabelText('Message')).toBeNull()
+  })
+
+  test('cloche : alertes non vues, un clic ouvre la bonne page', async () => {
+    ouvrir('/whatsapp', { droits: AVEC_COMMANDES })
+    const cloche = await screen.findByRole('button', { name: 'Notifications' })
+    await waitFor(() => expect(cloche.textContent).toBe('2'))
+    fireEvent.click(cloche)
+    expect(screen.getByText('6 commandes annulées en moins d’une heure.')).toBeTruthy()
+    fireEvent.click(screen.getByText('Une conversation attend un humain.'))
+    expect(await screen.findByRole('heading', { name: 'Conversations' })).toBeTruthy()
+  })
+
+  test('cloche : liens vers la bonne page', () => {
+    expect(lienAlerte({ type: 'humain_requis', objet_type: 'conversation', objet_id: 'c1' })).toBe(
+      '/conversations?c=c1',
+    )
+    expect(
+      lienAlerte({ type: 'whatsapp_deconnecte', objet_type: 'numero_whatsapp', objet_id: 'n' }),
+    ).toBe('/whatsapp')
+    expect(lienAlerte({ type: 'annulations_en_serie', objet_type: null, objet_id: null })).toBe(
+      '/commandes',
+    )
   })
 })
 

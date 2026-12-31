@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -35,6 +35,19 @@ class Config(BaseSettings):
     waha_api_key: SecretStr | None = None
     waha_hmac_key: SecretStr | None = None
     url_interne_api: str = "http://api:8000"
+    # Interrupteur des envois WhatsApp (J09) : tant qu'il est à false, rien ne part.
+    envoi_whatsapp_actif: bool = False
+    # Transcription des vocaux (J10). Point ouvert tranché le 31 déc. : ElevenLabs (Scribe), clé
+    # déjà disponible. En secours : « openai » (toute API au format d'OpenAI, ex. Groq).
+    # Adresse et modèle par défaut selon le fournisseur (konfirm_integrations.transcription).
+    # Lue sous l'un ou l'autre nom : AI_KEYS__ELEVENLABS est le nom déjà utilisé chez Konfirm.
+    transcription_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("transcription_api_key", "ai_keys__elevenlabs"),
+    )
+    transcription_fournisseur: Literal["elevenlabs", "openai"] = "elevenlabs"
+    transcription_url: str | None = None
+    transcription_modele: str | None = None
     # Dépôt des fichiers reçus (vocaux, photos) dans Supabase Storage : worker seul.
     supabase_service_role_key: SecretStr | None = None
 
