@@ -71,7 +71,8 @@ def test_transcription_au_format_openai() -> None:
 
     async def deroule() -> tuple[str, int]:
         async with httpx.AsyncClient(transport=httpx.MockTransport(fournisseur)) as http:
-            t = Transcripteur(http, "https://api.exemple/v1/audio/transcriptions", "cle", "whisper")
+            url = "https://api.exemple/v1/audio/transcriptions"
+            t = Transcripteur(http, url, "cle", "whisper", "openai")
             r = await t.transcrire(b"OggS", "audio/ogg", "m1.ogg")
             return r.texte, r.duree_s
 
@@ -79,6 +80,30 @@ def test_transcription_au_format_openai() -> None:
     assert recus[0].headers["authorization"] == "Bearer cle"
     corps = recus[0].content
     assert b'name="model"' in corps and b"whisper" in corps and b'name="language"' in corps
+
+
+def test_transcription_elevenlabs_par_defaut() -> None:
+    recus: list[httpx.Request] = []
+
+    def elevenlabs(r: httpx.Request) -> httpx.Response:
+        recus.append(r)
+        mots = [{"text": "Je", "start": 0.1, "end": 0.3}, {"text": "confirme", "start": 0.4,
+                 "end": 3.6}]  # fmt: skip
+        corps = {"language_code": "fr", "text": "Je confirme", "words": mots}
+        return httpx.Response(200, json=corps)
+
+    async def deroule() -> tuple[str, int]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(elevenlabs)) as http:
+            r = await Transcripteur.regle(http, "cle-11").transcrire(b"OggS", "audio/ogg", "v.ogg")
+            return r.texte, r.duree_s
+
+    assert asyncio.run(deroule()) == ("Je confirme", 4)  # durée : fin du dernier mot
+    requete = recus[0]
+    assert str(requete.url) == "https://api.elevenlabs.io/v1/speech-to-text"
+    assert requete.headers["xi-api-key"] == "cle-11" and "authorization" not in requete.headers
+    corps = requete.content
+    assert b'name="model_id"' in corps and b"scribe_v2" in corps
+    assert b'name="language_code"' in corps and b'filename="v.ogg"' in corps
 
 
 def test_transcription_refusee_sans_cle_dans_le_message() -> None:

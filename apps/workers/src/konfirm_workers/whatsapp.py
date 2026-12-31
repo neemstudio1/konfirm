@@ -96,10 +96,11 @@ async def recevoir_depuis_file(
             else None
         )
         transcripteur = (
-            Transcripteur(
+            Transcripteur.regle(
                 http,
-                config.transcription_url,
                 config.transcription_api_key.get_secret_value(),
+                config.transcription_fournisseur,
+                config.transcription_url,
                 config.transcription_modele,
             )
             if config.transcription_api_key is not None
