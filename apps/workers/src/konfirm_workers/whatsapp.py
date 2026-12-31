@@ -22,6 +22,8 @@ Jamais de téléphone complet ni de contenu de message dans les journaux.
 import logging
 import mimetypes
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -141,11 +143,23 @@ async def recevoir(
             await envoi.noter_accuse(cx, numero["id"], accuse.id, accuse.ack)
             return Bilan("accuse")
         case MessageRecu() as message:
-            return await _ranger(
-                cx, waha, depot, numero, message, tentative, fichier, transcripteur
-            )
+            # Un client à la fois : ses messages sont rangés dans l'ordre, même si le worker
+            # mène plusieurs tâches en même temps (verrou Postgres, libéré à la fin).
+            async with _un_a_la_fois(cx, f"reception:{evenement.session}:{message.de}"):
+                return await _ranger(
+                    cx, waha, depot, numero, message, tentative, fichier, transcripteur
+                )
         case _:
             return Bilan("ignore")
+
+
+@asynccontextmanager
+async def _un_a_la_fois(cx: Connexion, cle: str) -> AsyncIterator[None]:
+    await cx.execute("select pg_advisory_lock(hashtextextended(%s, 0))", (cle,))
+    try:
+        yield
+    finally:
+        await cx.execute("select pg_advisory_unlock(hashtextextended(%s, 0))", (cle,))
 
 
 alerter = envoi.alerter  # une alerte pour la cloche (J29) : journal d'audit, acteur système

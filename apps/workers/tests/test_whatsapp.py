@@ -261,6 +261,25 @@ def test_echo_de_nos_envois_et_discussions_personnelles_ignores(env: Env) -> Non
     assert env.lignes("select reprise_en_main from conversations") == [{"reprise_en_main": False}]
 
 
+def test_deux_messages_du_meme_client_en_meme_temps_ranges_sans_erreur(env: Env) -> None:
+    # Le worker mène plusieurs tâches à la fois : un client écrit deux messages d'affilée.
+    async def deux() -> list[Bilan]:
+        async def un(ident: str) -> Bilan:
+            async with await psycopg.AsyncConnection.connect(
+                env.url, autocommit=True, row_factory=dict_row
+            ) as cx:
+                return await recevoir(
+                    cx, env.waha, env.depot, env.message(TEL[1:] + "@c.us", ident)
+                )
+
+        return list(await asyncio.gather(un("m1"), un("m2")))
+
+    assert [b.resultat for b in asyncio.run(deux())] == ["message", "message"]
+    assert len(env.lignes("select id from messages")) == 2
+    assert len(env.lignes("select id from conversations")) == 1
+    assert len(env.lignes("select id from clients")) == 1
+
+
 def test_vocal_et_position(env: Env) -> None:
     url = "http://waha:3000/api/files/kola/m9.oga"
     env.waha.fichiers[url] = Fichier(b"OggS...", "audio/ogg")

@@ -24,7 +24,9 @@ class FausseApp:
         yield
 
     async def run_worker_async(self, **options: Any) -> None:
-        assert options == {"install_signal_handlers": False}  # les signaux sont au lanceur
+        # Les signaux sont au lanceur ; plusieurs tâches à la fois : une réception n'attend
+        # jamais derrière un envoi qui « écrit ».
+        assert options == {"install_signal_handlers": False, "concurrency": 4}
         self.lancements += 1
         if self.lancements <= len(self.pannes):
             panne = self.pannes[self.lancements - 1]
