@@ -22,6 +22,8 @@ Jamais de téléphone complet ni de contenu de message dans les journaux.
 import logging
 import mimetypes
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -141,11 +143,23 @@ async def recevoir(
             await envoi.noter_accuse(cx, numero["id"], accuse.id, accuse.ack)
             return Bilan("accuse")
         case MessageRecu() as message:
-            return await _ranger(
-                cx, waha, depot, numero, message, tentative, fichier, transcripteur
-            )
+            # Un client à la fois : ses messages sont rangés dans l'ordre, même si le worker
+            # mène plusieurs tâches en même temps (verrou Postgres, libéré à la fin).
+            async with _un_a_la_fois(cx, f"reception:{evenement.session}:{message.de}"):
+                return await _ranger(
+                    cx, waha, depot, numero, message, tentative, fichier, transcripteur
+                )
         case _:
             return Bilan("ignore")
+
+
+@asynccontextmanager
+async def _un_a_la_fois(cx: Connexion, cle: str) -> AsyncIterator[None]:
+    await cx.execute("select pg_advisory_lock(hashtextextended(%s, 0))", (cle,))
+    try:
+        yield
+    finally:
+        await cx.execute("select pg_advisory_unlock(hashtextextended(%s, 0))", (cle,))
 
 
 alerter = envoi.alerter  # une alerte pour la cloche (J29) : journal d'audit, acteur système
@@ -291,6 +305,8 @@ async def _ranger(
 ) -> Bilan:
     if not est_discussion_privee(message.de):
         return Bilan("ignore")  # groupe, chaîne, diffusion, statut : pas un client
+    if message.de_moi:
+        return await _ranger_du_telephone(cx, waha, numero, message)
     cle = f"waha:{numero['session_waha']}:{message.id}"
     deja = await (
         await cx.execute("select 1 from messages where cle_idempotence = %s", (cle,))
@@ -364,6 +380,111 @@ async def _ranger(
         maintenant=datetime.now(UTC),
     )
     return Bilan("message")
+
+
+async def _ranger_du_telephone(
+    cx: Connexion, waha: Fournisseur | None, numero: dict[str, Any], message: MessageRecu
+) -> Bilan:
+    """Un message écrit depuis le téléphone connecté : affiché dans la boîte commune comme une
+    réponse de l'équipe, et l'agent se tait sur cette conversation (reprise en main).
+
+    WhatsApp renvoie aussi l'écho de nos propres envois : on le reconnaît à son identifiant, ou
+    au marqueur posé juste avant l'envoi s'il arrive avant que l'identifiant soit rangé. Seules
+    les conversations déjà connues sont suivies : les discussions personnelles du téléphone
+    n'entrent pas dans Konfirm.
+    """
+    cle = f"waha:{numero['session_waha']}:{message.id}"
+    deja = await (
+        await cx.execute(
+            "select 1 from messages m join conversations c on c.id = m.conversation_id"
+            " where c.numero_id = %s and (m.cle_idempotence = %s or m.ref_externe = %s)",
+            (numero["id"], cle, message.id),
+        )
+    ).fetchone()
+    if deja is not None:
+        return Bilan("doublon")  # déjà rangé, ou écho d'un message envoyé par Konfirm
+    client = await _client_connu(cx, waha, numero, message.de)
+    conversation = (
+        await (
+            await cx.execute(
+                "select id from conversations where client_id = %s and numero_id = %s",
+                (client, numero["id"]),
+            )
+        ).fetchone()
+        if client is not None
+        else None
+    )
+    if conversation is None:
+        return Bilan("ignore")
+    # Écho arrivé pendant notre envoi, avant que son identifiant soit rangé.
+    en_cours = await (
+        await cx.execute(
+            "select 1 from file_envoi f join messages m on m.id = f.message_id"
+            " where m.conversation_id = %s and f.derniere_erreur = %s",
+            (conversation["id"], envoi.ENVOI_COMMENCE),
+        )
+    ).fetchone()
+    if en_cours is not None:
+        return Bilan("doublon")
+    async with cx.transaction():
+        ajoute = await (
+            await cx.execute(
+                "insert into messages (conversation_id, auteur, type, contenu, latitude,"
+                " longitude, statut_envoi, envoye_le, ref_externe, cle_idempotence, cree_le)"
+                " values (%s, 'humain', %s, %s, %s, %s, 'envoye', %s, %s, %s, %s)"
+                " on conflict (cle_idempotence) do nothing returning id",
+                (
+                    conversation["id"],
+                    message.type,
+                    message.texte if message.type in ("texte", "position") else None,
+                    message.latitude,
+                    message.longitude,
+                    message.recu_le,
+                    message.id,
+                    cle,
+                    message.recu_le,
+                ),
+            )
+        ).fetchone()
+        if ajoute is None:
+            return Bilan("doublon")
+        await cx.execute(
+            "update conversations set reprise_en_main = true,"
+            " dernier_message_le = greatest(dernier_message_le, %s) where id = %s",
+            (message.recu_le, conversation["id"]),
+        )
+        await alertes.regler(cx, numero["organisation_id"], ("humain_requis",), conversation["id"])
+    return Bilan("message")
+
+
+async def _client_connu(
+    cx: Connexion, waha: Fournisseur | None, numero: dict[str, Any], adresse: str
+) -> UUID | None:
+    """Le client de cette adresse s'il existe déjà ; n'en crée jamais."""
+    telephone = telephone_de(adresse)
+    if est_lid(adresse):
+        ligne = await (
+            await cx.execute(
+                "select id from clients where boutique_id = %s and wa_lid = %s",
+                (numero["boutique_id"], adresse),
+            )
+        ).fetchone()
+        if ligne is not None:
+            return UUID(str(ligne["id"]))
+        if waha is not None:
+            try:
+                telephone = await waha.telephone_du_lid(numero["session_waha"], adresse)
+            except EchecWaha as e:
+                journal.warning("identifiant caché non traduit : %s", e)
+    if telephone is None:
+        return None
+    ligne = await (
+        await cx.execute(
+            "select id from clients where boutique_id = %s and telephone = %s",
+            (numero["boutique_id"], telephone),
+        )
+    ).fetchone()
+    return UUID(str(ligne["id"])) if ligne is not None else None
 
 
 async def _transcrire(

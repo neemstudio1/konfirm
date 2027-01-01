@@ -72,7 +72,7 @@ class EtatSession:
 @dataclass(frozen=True)
 class MessageRecu:
     id: str
-    de: str  # adresse de l'expéditeur, @c.us ou @lid : on répond à la même
+    de: str  # adresse du client, @c.us ou @lid : on répond à la même
     recu_le: datetime
     type: str  # texte, vocal, media, position
     texte: str | None
@@ -80,6 +80,7 @@ class MessageRecu:
     media_type: str | None
     latitude: float | None
     longitude: float | None
+    de_moi: bool = False  # écrit depuis le téléphone du numéro connecté (ou écho d'un envoi)
 
 
 @dataclass(frozen=True)
@@ -136,8 +137,10 @@ def _nombre(valeur: Any) -> float | None:
 
 
 def _message(p: dict[str, Any]) -> MessageRecu | None:
-    de = p.get("from")
-    if not isinstance(de, str) or not p.get("id") or p.get("fromMe"):
+    # Un message écrit depuis le téléphone connecté (fromMe) : la discussion est le destinataire.
+    de_moi = p.get("fromMe") is True
+    de = p.get("to") if de_moi else p.get("from")
+    if not isinstance(de, str) or not p.get("id"):
         return None
     # Groupes, statuts (stories), chaînes, diffusions : jamais un client. Écartés dès l'arrivée,
     # pour que leur contenu ne soit même pas mis en file.
@@ -167,6 +170,7 @@ def _message(p: dict[str, Any]) -> MessageRecu | None:
         media_type=media_type,
         latitude=latitude,
         longitude=longitude,
+        de_moi=de_moi,
     )
 
 
@@ -201,7 +205,7 @@ def lire_evenement(donnees: dict[str, Any]) -> Evenement:
         raise Refus("session absente")
     payload, moi = _dict(donnees.get("payload")), _dict(donnees.get("me"))
     match donnees.get("event"):
-        case "message":
+        case "message" | "message.any":  # message.any : aussi ce qu'on écrit du téléphone
             return Evenement(session, _message(payload))
         case "session.status" if isinstance(payload.get("status"), str):
             adresse = moi.get("id") if isinstance(moi.get("id"), str) else None

@@ -25,7 +25,7 @@ dans file_envoi). Jamais de téléphone complet ni de texte de message dans les 
 import logging
 import random
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -204,6 +204,7 @@ def _demande(historique: list[MessageConv], fuseau: ZoneInfo, maintenant: dateti
         nouvelle=not historique,  # on ouvre la conversation (règle 7 : sinon, pas « nouvelle »)
         inconnu=not client,
         message_client_le=dernier_client if repond else None,
+        client_ecrit_le=dernier_client,
         affilee=est_affilee(historique, maintenant),
     )
 
@@ -432,9 +433,22 @@ async def programmer(
         if refus or problemes:
             return Programme(None, None, refus or problemes[0])
         etat = await etat_numero(cx, n, maintenant)
-        creneau = prochain_creneau(
-            etat, _demande(historique, _fuseau(client["fuseau"]), maintenant), maintenant, alea
+        demande = _demande(historique, _fuseau(client["fuseau"]), maintenant)
+        # Jamais avant un message de la même conversation encore en file : l'ordre est gardé.
+        avant = (
+            await (
+                await cx.execute(
+                    "select max(f.envoyer_apres) as a from file_envoi f"
+                    " join messages m on m.id = f.message_id where m.conversation_id = %s",
+                    (conversation_id,),
+                )
+            ).fetchone()
+            if conversation_id
+            else None
         )
+        if avant is not None and avant["a"] is not None:
+            demande = replace(demande, au_plus_tot=avant["a"] + timedelta(seconds=1))
+        creneau = prochain_creneau(etat, demande, maintenant, alea)
         if conversation_id is None:
             creee = await (
                 await cx.execute(

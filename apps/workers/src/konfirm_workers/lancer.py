@@ -18,6 +18,10 @@ import procrastinate
 journal = logging.getLogger("konfirm.worker")
 
 ATTENTE_S = 15.0
+# Tâches menées en même temps. Un envoi « écrit » pendant des secondes (règles 21-26) : la
+# réception d'un client ne doit jamais attendre derrière. Les envois d'un même numéro restent un
+# par un (verrou « envoi:<numéro> »), les messages d'un même client aussi (verrou dans whatsapp).
+CONCURRENCE = 4
 
 
 async def tourner(
@@ -30,7 +34,9 @@ async def tourner(
         cause = "arrêt inattendu"
         try:
             async with app.open_async():
-                travail = asyncio.ensure_future(app.run_worker_async(install_signal_handlers=False))
+                travail = asyncio.ensure_future(
+                    app.run_worker_async(install_signal_handlers=False, concurrency=CONCURRENCE)
+                )
                 fin = asyncio.ensure_future(arret.wait())
                 try:
                     await asyncio.wait({travail, fin}, return_when=asyncio.FIRST_COMPLETED)

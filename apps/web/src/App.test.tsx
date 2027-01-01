@@ -219,7 +219,55 @@ REPONSES['/conversations'] = [
     dernier_texte: 'Oui, livrez-moi demain',
     dernier_le: '2026-12-30T10:00:00Z',
   },
+  {
+    id: 'c2',
+    non_lu: false,
+    reprise_en_main: false,
+    attend_humain: false,
+    client: 'Bruno Mba',
+    telephone: '+237690000000',
+    stop: false,
+    numero: 'Kola CM',
+    boutique: 'Kola',
+    commande: null,
+    statut: null,
+    dernier_auteur: 'client',
+    dernier_type: 'texte',
+    dernier_texte: 'Bonsoir',
+    dernier_le: '2026-12-30T09:00:00Z',
+  },
 ]
+REPONSES['/conversations/c2'] = {
+  conversation: {
+    id: 'c2',
+    client: 'Bruno Mba',
+    telephone: '+237690000000',
+    stop: false,
+    numero: 'Kola CM',
+    boutique: 'Kola',
+    reprise_en_main: false,
+    attend_humain: false,
+    non_lu: false,
+  },
+  messages: [
+    {
+      id: 'm9',
+      auteur: 'client',
+      type: 'texte',
+      texte: 'Bonsoir, c’est pour la montre',
+      transcription: null,
+      latitude: null,
+      longitude: null,
+      duree_s: null,
+      statut_envoi: null,
+      cree_le: '2026-12-30T09:00:00Z',
+      envoye_le: null,
+      prevu_le: null,
+    },
+  ],
+  commande: null,
+  notes: [],
+}
 REPONSES['/conversations/c1'] = {
   conversation: {
     id: 'c1',
@@ -497,6 +545,24 @@ describe('conversations et cloche', () => {
     expect(screen.getByText('Appeler après 18 h')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Reprendre la main/ })).toBeTruthy()
     expect(screen.getByLabelText('Message')).toBeTruthy()
+  })
+
+  test('changer de conversation ne fait pas tomber l’écran', async () => {
+    // Chrome renvoie une promesse depuis scrollIntoView : un effet qui la renvoyait plantait
+    // React au changement de conversation (« destroy is not a function »).
+    const avant = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = (() =>
+      Promise.resolve()) as unknown as Element['scrollIntoView']
+    try {
+      ouvrir('/conversations', { droits: AVEC_COMMANDES })
+      expect(await screen.findByText('TRANSCRIPTION AUTOMATIQUE')).toBeTruthy()
+      fireEvent.click(screen.getByText('Bruno Mba'))
+      expect(await screen.findByText('Bonsoir, c’est pour la montre')).toBeTruthy()
+      expect(screen.getByRole('heading', { name: 'Conversations' })).toBeTruthy()
+      expect(screen.getByText('Aucune commande en cours pour ce client.')).toBeTruthy()
+    } finally {
+      Element.prototype.scrollIntoView = avant
+    }
   })
 
   test('sans le droit de gérer : on lit, on n’écrit pas', async () => {

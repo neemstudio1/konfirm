@@ -223,13 +223,19 @@ function Conversation({ id, onChange }: { id: string; onChange: () => void }) {
   const { recharger } = fiche
   const { envoyer, enCours, erreur } = useEnvoi()
   const [brouillon, setBrouillon] = useState('')
-  const fin = useRef<HTMLDivElement>(null)
+  const fil = useRef<HTMLDivElement>(null)
   const f = fiche.donnees
   useEffect(() => {
     const t = window.setInterval(recharger, 5_000)
     return () => window.clearInterval(t)
   }, [recharger])
-  useEffect(() => fin.current?.scrollIntoView?.({ block: 'nearest' }), [f?.messages.length, id])
+  // Descend au dernier message, dans la zone des messages seulement. Pas de scrollIntoView :
+  // il fait défiler toute la page, et Chrome renvoie une promesse que React prendrait pour un
+  // nettoyage (l'écran entier tombait au changement de conversation).
+  useEffect(() => {
+    const el = fil.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [f?.messages.length, id])
   const nonLu = f?.conversation.non_lu
   useEffect(() => {
     if (nonLu && gerer) void envoyer(`/conversations/${id}/lu`, { methode: 'POST' }).then(onChange)
@@ -294,11 +300,13 @@ function Conversation({ id, onChange }: { id: string; onChange: () => void }) {
             </Button>
           )}
         </div>
-        <div className="flex min-h-[300px] flex-1 flex-col gap-2.5 overflow-y-auto bg-surface2/60 p-4">
+        <div
+          ref={fil}
+          className="flex min-h-[300px] flex-1 flex-col gap-2.5 overflow-y-auto bg-surface2/60 p-4"
+        >
           {f.messages.map((m) => (
             <Bulle key={m.id} m={m} />
           ))}
-          <div ref={fin} />
         </div>
         <div className="flex flex-col gap-2 border-t border-line p-3">
           <MessageErreur texte={erreur} />

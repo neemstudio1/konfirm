@@ -374,6 +374,40 @@ def test_aucun_envoi_a_22_h_heure_du_client(env: Env) -> None:
     assert env.heure_prevue(p.message_id).astimezone(ABIDJAN).hour == 8
 
 
+def test_reponses_d_un_humain_avant_8_h_partent_dans_l_ordre(env: Env) -> None:
+    # 31 déc. : le client écrit à 6 h 31, un humain répond deux fois. La 2e réponse était prévue
+    # à 8 h, la 1re attendant encore en file. Les deux partent sans attendre, dans l'ordre.
+    client, commande = env.client(1)
+    a_6h31 = T0.replace(hour=6, minute=31)
+    env.executer(
+        "insert into conversations (client_id, numero_id, commande_id) values (%s, %s, %s)",
+        client, env.numero, commande,
+    )  # fmt: skip
+    env.executer(
+        "insert into messages (conversation_id, auteur, type, contenu, cle_idempotence, cree_le)"
+        " select id, 'client', 'texte', 'Hey', 'waha:x:m1', %s from conversations",
+        a_6h31,
+    )
+
+    def humain(texte: str, reference: str, quand: datetime) -> envoi.Programme:
+        return env.avec_cx(
+            lambda cx: envoi.programmer(
+                cx, boutique_id=env.boutique, client_id=client, commande_id=commande,
+                usage="humain", texte=texte, reference=reference, auteur="humain",
+                maintenant=quand, alea=random.Random(1),
+            )
+        )  # fmt: skip
+
+    premiere = humain("Ça dit ?", "r1", a_6h31 + timedelta(seconds=37))
+    deuxieme = humain("Okay", "r2", T0.replace(hour=6, minute=58))
+    assert premiere.envoyer_apres is not None and deuxieme.envoyer_apres is not None
+    assert premiere.envoyer_apres < T0.replace(hour=6, minute=33)
+    assert premiere.envoyer_apres < deuxieme.envoyer_apres < T0.replace(hour=7)
+    # Une heure après le message du client, ce serait une relance : on attend 8 h.
+    tard = humain("Tu es là ?", "r3", T0.replace(hour=7, minute=40))
+    assert tard.envoyer_apres == T0.replace(hour=8)
+
+
 def test_erreur_401_arret_immediat_jusqu_a_intervention(env: Env) -> None:
     client, commande = env.client(1)
     p = env.programmer(client, commande, TEXTE)

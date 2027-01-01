@@ -26,6 +26,7 @@ from konfirm_integrations.whatsapp.waha import Waha
 from psycopg.rows import dict_row
 
 from konfirm_workers import envoi, historique, ingestion, suivi, whatsapp
+from konfirm_workers.lancer import CONCURRENCE
 
 config = lire_config()
 if config.database_url is None:
@@ -33,7 +34,7 @@ if config.database_url is None:
 demarrer_sentry("worker", config)
 URL_BD = config.database_url.get_secret_value()
 
-app = creer_file(URL_BD)
+app = creer_file(URL_BD, max_connexions=CONCURRENCE + 4)  # tâches, plus écoute et suivi
 
 
 @app.task(name="verification")
