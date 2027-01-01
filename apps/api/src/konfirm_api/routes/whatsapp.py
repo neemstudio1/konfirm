@@ -149,8 +149,8 @@ def _sante_envoi(n: dict[str, Any], etat: Numero, maintenant: datetime) -> dict[
         "prochain_palier_le": prochain,
         "nouveaux_24h": nouvelles_24h(etat, maintenant),
         "nouveaux_max": q.nouvelles_jour,
-        "envoyes_max": q.messages_jour,
-        "par_heure_max": q.messages_heure,
+        "envoyes_max": q.messages_jour,  # plafond saisi : les réponses n'ont pas de limite (2)
+        "par_heure_max": q.nouvelles_heure,  # nouveaux clients par heure (3)
         "restriction": restriction,
     }
 

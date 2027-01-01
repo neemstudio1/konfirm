@@ -1,11 +1,14 @@
 """Réglages anti-blocage WhatsApp : la SEULE liste de valeurs, à comparer au PDF.
 
-Référence : « Règles d'envoi du chatbot Konfirm », 13 déc. 2026 (55 règles). Chaque valeur porte
-le numéro de sa règle. Les délais sont toujours tirés au hasard dans la fourchette, jamais fixes.
+Référence : « Règles d'envoi du chatbot Konfirm », version du 1er janv. 2027 (55 règles, 17
+modifiées par rapport au 13 déc. 2026). Chaque valeur porte le numéro de sa règle. Les délais
+sont toujours tirés au hasard dans la fourchette, jamais fixes.
 Une valeur que le PDF ne chiffre pas exactement est marquée « choix Konfirm ».
 
 Les réglages d'un numéro saisis à l'écran (plafond, délais) ne peuvent que rendre plus prudent :
 on prend toujours le plus strict des deux.
+
+Un inconnu est un client qui n'a jamais écrit au numéro : dès qu'il écrit, il ne l'est plus.
 """
 
 from datetime import timedelta
@@ -13,39 +16,48 @@ from datetime import timedelta
 # --- 1. Volume -------------------------------------------------------------------------------
 
 # Paliers de chauffe : âge du numéro (jours depuis chauffe_depuis) à partir duquel chaque palier
-# est atteint. Palier 0 : J0-3 · 1 : J4-6 · 2 : J7-10 · 3 : J11-30 · 4 : +30 j · 5 : +60 j.
-AGE_DES_PALIERS_JOURS = (0, 4, 7, 11, 31, 61)
-NOUVELLES_CONVERSATIONS_JOUR = (0, 5, 15, 30, 50, 80)  # règle 1
-MESSAGES_JOUR = (10, 30, 80, 150, 250, 300)  # règle 2 (J0 compté comme J1-3)
-# Règle 3 : « 3 à 40 selon l'âge (mêmes paliers) ». Valeurs intermédiaires : choix Konfirm.
-MESSAGES_HEURE = (3, 5, 10, 20, 30, 40)
-REMPLISSAGE_AVANT_BASCULE = 0.80  # règle 4 : 80 % du quota, puis un autre numéro
+# est atteint. 0 : J0 · 1 : J1-3 · 2 : J4-7 · 3 : J8-10 · 4 : J11-17 · 5 : J18-29 · 6 : J30-59 ·
+# 7 : J60 et plus. J0, les 24 premières heures : aucun envoi automatique, le commerçant répond
+# à la main.
+AGE_DES_PALIERS_JOURS = (0, 1, 4, 8, 11, 18, 30, 60)
+INCONNUS_JOUR = (0, 5, 10, 20, 30, 40, 60, 80)  # règle 1 : inconnus contactés en premier
+INCONNUS_HEURE = (0, 2, 3, 5, 6, 8, 12, 15)  # règle 3 : les réponses ne comptent pas
+# Règle 2 : réponses à un client qui répond sans aucune limite. Délais doublés au-delà de tant
+# de messages sur 24 h glissantes (choix Konfirm pour « dans la journée ») : (dès le jour,
+# messages). J1-3 : 50 · J4-7 : 100 · J8-21 : 200 · ensuite, plus de doublement.
+DOUBLEMENT_APRES = ((1, 50), (4, 100), (8, 200))
+DOUBLEMENT_JUSQU_AU_JOUR = 21
+FACTEUR_DOUBLEMENT = 2
+REMPLISSAGE_AVANT_BASCULE = 1.0  # règle 4 : 100 % du quota d'inconnus, puis un autre numéro
 PALIERS_PAR_JOUR_MAX = 1  # règle 5
 RECUS_POUR_100_ENVOYES_MIN = 50  # règle 6 : en dessous, pas de montée de palier
 
 # --- 2. Contacts -----------------------------------------------------------------------------
 
 FACTEUR_INCONNU = (2.0, 2.5)  # règle 8 : délai × 2 à × 2,5 avant d'écrire à un inconnu
-AGE_MAX_COMMANDE_PREMIER_CONTACT = timedelta(hours=72)  # règle 9
-# Règle 7 : une conversation ouverte par le client ne compte pas comme nouvelle conversation.
+AGE_MAX_COMMANDE_PREMIER_CONTACT = timedelta(hours=72)  # règle 9 : au-delà, « À traiter »
+# Règle 7 : un client qui écrit en premier n'est pas un inconnu (pas compté dans la règle 1).
 # Règle 10 : un client garde toujours le même numéro (une conversation par client et numéro).
 
 # --- 3. Cadence ------------------------------------------------------------------------------
 
 INTERVALLE_NOUVELLE_CONVERSATION_S = (45, 120)  # règle 11
-INTERVALLE_CONVERSATION_OUVERTE_S = (8, 30)  # règle 12
+INTERVALLE_CONVERSATION_OUVERTE_S = (8, 30)  # règle 12, y compris d'un client à un autre
 INTERVALLE_MIN_S = 5  # règle 13 : jamais moins, quoi qu'il arrive
-PAUSE_SERIE_MIN = (5, 15)  # règle 14 : pause de 5 à 15 min…
-TAILLE_SERIE = (10, 15)  # … tous les 10 à 15 messages
+PAUSE_SERIE_INCONNUS_MIN = (5, 15)  # règle 14 : inconnus, pause de 5 à 15 min…
+SERIE_INCONNUS = (10, 15)  # … tous les 10 à 15 messages
+PAUSE_SERIE_REPONSES_MIN = (1, 3)  # règle 14 : réponses, pause de 1 à 3 min…
+SERIE_REPONSES = (15, 20)  # … tous les 15 à 20 messages
 PAUSES_HORS_LIGNE_JOUR = (1, 2)  # règle 15 : 1 à 2 fois par jour…
 DUREE_HORS_LIGNE_MIN = (10, 30)  # … de 10 à 30 min
 # Règle 16 : premiers messages et relances de 8 h à 21 h, heure du client. Une réponse dans
 # l'heure au message du client (REPONSE_DANS_L_ECHANGE) part à toute heure.
 HEURE_DEBUT, HEURE_FIN = 8, 21
-DUREE_ENVOI_JOUR = timedelta(hours=6)  # règle 17 : 6 h d'envoi au plus sur 24 h
+DUREE_ENVOI_INCONNUS_JOUR = timedelta(hours=6)  # règle 17 : 6 h d'envoi aux inconnus sur 24 h
 # Règle 17 : deux envois à moins de 15 min font partie de la même période d'envoi (choix Konfirm).
 COUPURE_PERIODE = timedelta(minutes=15)
-CONVERSATIONS_SIMULTANEES = 1  # règle 18 : une seule conversation à la fois par numéro
+# Règle 18 : un seul envoi à la fois par numéro ; plusieurs conversations restent ouvertes.
+ENVOIS_SIMULTANES = 1
 SILENCE_APRES_RECONNEXION = timedelta(seconds=60)  # règle 19 : 60 s sans envoi…
 DEBIT_APRES_RECONNEXION = 0.10  # … puis 10 % du débit…
 REMONTEE_APRES_RECONNEXION = timedelta(minutes=30)  # … remonté sur 30 min
@@ -62,8 +74,9 @@ PART_PAUSE_FRAPPE = (0.20, 0.30)  # … dans 20 à 30 % des messages longs
 MESSAGE_LONG = 150  # règle 24 : caractères à partir desquels un message est long (choix Konfirm)
 ARRET_FRAPPE_S = (0.3, 1.0)  # règle 25
 HORS_LIGNE_APRES_S = (10, 60)  # règle 26 : en ligne seulement autour des envois
-MESSAGES_AFFILEE_MAX = 2  # règle 27 : 2 messages d'affilée au plus…
-ESPACEMENT_AFFILEE_S = (2, 5)  # … espacés de 2 à 5 s (jamais moins que la règle 13)
+MESSAGES_AFFILEE_INCONNU = 1  # règle 27 : premier message à un inconnu, un seul
+MESSAGES_AFFILEE_MAX = 2  # règle 27 : client qui répond, 2 messages d'affilée au plus…
+ESPACEMENT_AFFILEE_S = (6, 10)  # … espacés de 6 à 10 s
 
 # --- 5. Contenu ------------------------------------------------------------------------------
 
@@ -82,18 +95,19 @@ MOTS_A_RISQUE = ("gratuit", "promo", "gagnez", "urgent", "carte bancaire")  # r�
 # Règle 35 : aucune phrase entière en majuscules.
 # Règle 36 : jamais de groupe, de liste de diffusion ni de message transféré.
 
-# --- 6. Suivi et relances --------------------------------------------------------------------
-
-SANS_REPONSE_MAX_PAR_COMMANDE = 3  # règle 37
-MESSAGES_CLIENT_SILENCIEUX_JOUR = 2  # règle 38
-# Règle 38 : un message est « à un client silencieux » s'il part plus d'1 h après le dernier
-# message du client (ou s'il n'a jamais écrit) ; nos réponses dans l'heure n'en sont pas, et
-# elles échappent à la plage horaire de la règle 16 (choix Konfirm).
+# --- 6. Relances et fin d'échange -------------------------------------------------------------
+# « A répondu » : le client a écrit au moins une fois pour cette commande (règle 41a).
+# Règles 37 à 39 : client qui n'a jamais répondu, le premier message seulement, aucune relance.
+# Un message est « à un client silencieux » s'il part plus d'1 h après le dernier message du
+# client ; nos réponses dans l'heure n'en sont pas, et elles échappent à la plage horaire de la
+# règle 16 (choix Konfirm).
 REPONSE_DANS_L_ECHANGE = timedelta(hours=1)
-RELANCES_MAX = 1  # règle 39 : une seule relance…
-RELANCE_APRES = timedelta(hours=4)  # … au moins 4 h après le premier message
-# Règle 40 : après une relance sans réponse, plus aucun message WhatsApp (règles 37 et 39).
-RAPPEL_APRES = timedelta(hours=2)  # règle 41 : un rappel, puis un humain (agent, M5)
+MESSAGES_PAR_SILENCE = 1  # règles 38 et 41c : a déjà répondu, 1 relance par silence, puis 0
+RELANCES_PAR_COMMANDE = 2  # règle 41c : la 2e seulement s'il a répondu à la 1re
+RELANCE_APRES = timedelta(hours=2)  # règle 41b : 2 h après son dernier message, 8 h-21 h
+# Règle 41e : 45 à 120 s entre deux relances (règle 11) ; pas dans le quota d'inconnus.
+HUMAIN_APRES = timedelta(hours=4)  # règles 40 et 41f : sans réponse, « À traiter » et appel
+# Règle 41g : le rappel demandé par le client part le jour choisi ; ce n'est pas une relance.
 REFORMULATIONS_MAX = 1  # règle 42 (agent, M5)
 # Règle 43 : après le message de clôture, plus aucun message automatique.
 
@@ -114,10 +128,10 @@ UNE_COCHE = (3, 5)  # … normal 0-2 · ralentir 3-4 · arrêter ≥ 5
 STOPS = (2, 3)  # règle 49 : normal 0-1 · ralentir 2 · arrêter ≥ 3
 DECONNEXIONS = (2, 3)  # règle 50 : normal 0-1 · ralentir 2 · arrêter ≥ 3
 ERREURS_ARRET_IMMEDIAT = (401, 403, 429)  # règle 51 : 1 seule = arrêt, intervention manuelle
-FACTEUR_RALENTIR = 2  # règle 52 : volumes et cadence divisés par 2…
+FACTEUR_RALENTIR = 2  # règle 52 : quotas d'inconnus ÷ 2, délais × 2, relances en pause…
 DUREE_RALENTIR = timedelta(hours=24)  # … pendant 24 h
 DUREE_REPOS = timedelta(hours=48)  # règle 53 : repos 48 h, commandes basculées
-VOLUME_REPRISE = 0.5  # règle 54 : 50 % du volume…
+VOLUME_REPRISE = 0.5  # règle 54 : 50 % du quota d'inconnus…
 DUREE_REPRISE = timedelta(days=3)  # … pendant 3 jours
 ARRETS_AVANT_RETRAIT = 2  # règle 55 : deux arrêts…
 FENETRE_RETRAIT = timedelta(days=7)  # … en 7 jours…

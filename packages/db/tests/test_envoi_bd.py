@@ -40,7 +40,8 @@ def test_contraintes(bd: Any) -> None:
     # une seule ligne de file par message
     refuse(bd, "insert into file_envoi (message_id, envoyer_apres) values (%s, now())",
            (e["message"],))  # fmt: skip
-    refuse(bd, "update numeros_whatsapp set palier = 6 where id = %s", (n["id"],))
+    bd.execute("update numeros_whatsapp set palier = 7 where id = %s", (n["id"],))  # 0014 : 0 à 7
+    refuse(bd, "update numeros_whatsapp set palier = 8 where id = %s", (n["id"],))
     refuse(bd, "update messages set statut_envoi = 'parti' where id = %s", (e["message"],))
     bd.execute("update messages set statut_envoi = 'livre' where id = %s", (e["message"],))
     # modèles : moins de 400 caractères, jamais deux fois la même variante

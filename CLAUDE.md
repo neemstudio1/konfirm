@@ -116,6 +116,7 @@ Ordre chronologique. Ces décisions sont **acquises** : ne les remets pas en cau
 | 22 déc. | Connexion avec **Google** en plus de l'e-mail + mot de passe | Inscription plus rapide ; l'e-mail reste pour ceux qui n'ont pas de compte Google (confirmatrices, livreurs) |
 | 27 déc. | **Pas de Wasender** : le QR code passe par **WAHA**, hébergé par nous dans Docker (moteur GOWS) | Le coût ne dépend plus du nombre de numéros connectés |
 | 31 déc. | Transcription des vocaux : **ElevenLabs** (Speech to Text, modèle Scribe) ; plafond de minutes par organisation et par jour ; secours possible par une API au format d'OpenAI (Groq…) | Clé ElevenLabs déjà disponible ; ElevenLabs est aussi prévu pour la voix des appels (phase 2) |
+| 1er janv. 2027 | Règles d'envoi WhatsApp révisées (17 sur 55) : J0 sans envoi automatique, 8 paliers, quotas sur les seuls inconnus (réponses sans limite), relance 2 h après le dernier message d'un client qui a déjà répondu, « À traiter » après 4 h sans réponse | Chauffer plus vite sans exposer le numéro ; valeurs dans `reglages.py` |
 | En attente | Organisation agences / livreurs maison par pays | Idriss doit la préciser : **ne pas coder M7 avant** |
 
 ---

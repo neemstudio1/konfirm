@@ -242,9 +242,11 @@ def test_sante_d_envoi_dans_la_liste_et_lever_un_arret(env: Env, proprio: Any, k
         ).fetchone()
     assert arret is not None and ralenti is not None
     envoi = proprio.get("/whatsapp/numeros").json()["numeros"][0]["envoi"]
-    assert (envoi["age_jours"], envoi["palier"], envoi["palier_max"]) == (5, 1, 5)
-    # palier 1, ralenti : 5 nouveaux clients et 30 messages par jour, divisés par 2
-    assert (envoi["nouveaux_max"], envoi["envoyes_max"], envoi["nouveaux_24h"]) == (2, 15, 0)
+    assert (envoi["age_jours"], envoi["palier"], envoi["palier_max"]) == (5, 1, 7)
+    # palier 1, ralenti : 5 nouveaux clients par jour et 2 par heure, divisés par 2 ; les
+    # réponses n'ont pas de limite, seul le plafond saisi (300 par défaut) compte
+    assert (envoi["nouveaux_max"], envoi["envoyes_max"], envoi["nouveaux_24h"]) == (2, 300, 0)
+    assert envoi["par_heure_max"] == 1
     assert envoi["restriction"]["type"] == "arret"  # le plus grave d'abord
     assert envoi["restriction"]["motif"] == "erreur_401" and envoi["restriction"]["fin"] is None
     assert envoi["prochain_palier_le"] is not None

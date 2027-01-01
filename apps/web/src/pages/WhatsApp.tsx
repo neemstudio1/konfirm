@@ -734,8 +734,8 @@ export default function WhatsApp() {
               <div className="flex flex-col gap-1">
                 <span className="text-muted">En file d’envoi</span>
                 <b>
-                  {s.en_file} message{s.en_file > 1 ? 's' : ''} · {s.envoi.par_heure_max} par heure
-                  au plus
+                  {s.en_file} message{s.en_file > 1 ? 's' : ''} · {s.envoi.par_heure_max} nouveaux
+                  clients par heure au plus
                 </b>
               </div>
             </div>
@@ -800,7 +800,7 @@ export default function WhatsApp() {
             ],
             [
               'Chauffe progressive',
-              'Aucun nouveau client les 3 premiers jours, puis 5, 15, 30, 50 et 80 par jour au plus, 300 messages par jour au maximum. Un palier par jour au plus.',
+              'Rien d’automatique les premières 24 h : tu réponds à la main. Ensuite 5, 10, 20, 30, 40, 60 puis 80 nouveaux clients par jour au plus, selon l’âge du numéro. Les réponses aux clients qui écrivent n’ont pas de limite. Un palier par jour au plus.',
             ],
             [
               'Uniquement des clients qui ont commandé',

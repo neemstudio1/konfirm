@@ -186,7 +186,7 @@ REPONSES['/whatsapp/numeros'] = {
       envoi: {
         age_jours: 5,
         palier: 1,
-        palier_max: 5,
+        palier_max: 7,
         prochain_palier_le: '2027-01-07T10:00:00Z',
         nouveaux_24h: 2,
         nouveaux_max: 5,
@@ -514,7 +514,7 @@ describe('whatsapp', () => {
     expect(screen.getByText('Déconnecté')).toBeTruthy()
     expect(screen.getByText(/Kola, Lumio : leurs commandes attendent/)).toBeTruthy()
     // J09 : santé d'envoi calculée par l'API, et l'arrêt « jusqu'à intervention »
-    expect(screen.getByText('palier 1 / 5')).toBeTruthy()
+    expect(screen.getByText('palier 1 / 7')).toBeTruthy()
     expect(screen.getByText('2 / 5')).toBeTruthy()
     expect(screen.getByText(/WhatsApp a refusé l’envoi \(erreur 401\)/)).toBeTruthy()
     expect(screen.getByRole('button', { name: /Relancer les envois/ })).toBeTruthy()

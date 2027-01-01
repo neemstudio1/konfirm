@@ -417,7 +417,7 @@ create table numeros_whatsapp (                          -- J08 : un numéro app
   ref_cloud text,                                          -- phone_number_id (mode cloud, V2)
   connecte_le timestamptz,                                 -- dernière connexion
   chauffe_depuis timestamptz,                              -- J09 : âge du numéro (règles 1-3), remis à zéro règle 55
-  palier smallint not null default 0,                      -- J09 : palier de chauffe atteint (0 à 5)
+  palier smallint not null default 0,                      -- J09 : palier de chauffe atteint (0 à 7, 0014)
   palier_le timestamptz,                                   -- J09 : dernier changement de palier (règles 5 et 20)
   unique (boutique_id, numero)
 );
@@ -502,7 +502,7 @@ create table scenarios_relance (
 create table relances_planifiees (                       -- J10 : relances fixes (pas de scénarios en V1)
   id uuid primary key default gen_random_uuid(),
   commande_id uuid not null references commandes(id) on delete cascade,  -- organisation : par la commande
-  type text not null,                                      -- rappel_2h | relance_4h | report
+  type text not null,                                      -- relance | humain_4h | report (0014 ; rappel_2h, relance_4h : historique)
   etape smallint not null default 1,
   prevue_a timestamptz not null,                           -- calculée à l'heure locale du marché
   envoyee_le timestamptz,

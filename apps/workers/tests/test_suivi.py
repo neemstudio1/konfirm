@@ -1,7 +1,8 @@
 """J10 : STOP, « pas commandé », reprise humaine, rappel et relance, transcription, cloche.
 
 STOP → plus aucun envoi, sur tous les numéros ; reprise humaine → l'agent ne répond plus ;
-3 messages du robot sans réponse au plus par commande.
+règles du 1er janv. 2027 : jamais répondu → un seul message, puis « À traiter » après 4 h ;
+a répondu puis s'est tu → une relance 2 h après son dernier message.
 """
 
 import random
@@ -74,7 +75,7 @@ def test_stop_coupe_tout_sur_tous_les_numeros(env: Env) -> None:
         )
         n2 = cx.execute(
             "insert into numeros_whatsapp (boutique_id, libelle, numero, statut, chauffe_depuis,"
-            " palier) values (%s, 'Lumio', '+2250700000055', 'connecte', %s, 5) returning id",
+            " palier) values (%s, 'Lumio', '+2250700000055', 'connecte', %s, 7) returning id",
             (b2, T0 - timedelta(days=90)),
         ).fetchone()[0]  # type: ignore[index]
         double = cx.execute(
@@ -163,85 +164,93 @@ def test_reprise_humaine_l_agent_se_tait(env: Env) -> None:
     assert a.resultat == "envoye" and env.waha.envoyes[-1][1] == "Bonjour, c'est Awa de Kola."
 
 
-# --- Rappel, relance, 3 messages au plus --------------------------------------------------------
+# --- Relance, passage à un humain (règles 37 à 41) ---------------------------------------------
 
 
-def test_relance_4h_une_seule_fois_puis_un_humain(env: Env) -> None:
+def test_jamais_repondu_aucune_relance_a_traiter_apres_4_h(env: Env) -> None:
     client, commande = env.client(1)
     p = env.programmer(client, commande, TEXTE)
     assert p.message_id is not None and p.envoyer_apres is not None
     envoyer_tout(env, p.message_id)
     parti = p.envoyer_apres
-    # jamais répondu : une relance, 4 h après au moins, de 8 h à 21 h chez le client (39)
-    assert env.avec_cx(lambda cx: suivi.planifier_suivi(cx, p.message_id, parti)) == "relance_4h"
+    # 39-40 : pas de relance ; 4 h après, « À traiter » et appel par une personne
+    assert env.avec_cx(lambda cx: suivi.planifier_suivi(cx, p.message_id, parti)) == "humain_4h"
     r = env.lignes("select type, prevue_a from relances_planifiees")[0]
-    assert r["type"] == "relance_4h" and r["prevue_a"] >= parti + timedelta(hours=4)
-    assert 8 <= r["prevue_a"].astimezone(ABIDJAN).hour < 21
-    # pas encore l'heure : rien
+    assert (r["type"], r["prevue_a"]) == ("humain_4h", parti + timedelta(hours=4))
+    # 37 : aucun autre message WhatsApp à ce client
+    deuxieme = env.programmer(
+        client, commande, "Bonjour Awa, tu es là ?", usage="suivi", reference="2",
+        maintenant=parti + timedelta(hours=1),
+    )  # fmt: skip
+    assert deuxieme.refus == "regle_37"
     tot = env.avec_cx(lambda cx: suivi.relancer_dues(cx, r["prevue_a"] - timedelta(minutes=1)))
-    assert tot == {"envoyees": 0, "annulees": 0}
-    bilan = env.avec_cx(lambda cx: suivi.relancer_dues(cx, r["prevue_a"], random.Random(1)))
-    assert bilan == {"envoyees": 1, "annulees": 0}
-    relance = env.lignes(
-        "select id, contenu from messages where cle_idempotence like 'envoi:relance:%%'"
-    )[0]
-    assert "Awa" in relance["contenu"] and "Crème" in relance["contenu"]
-    # deux fois l'heure : toujours une seule relance
-    env.avec_cx(lambda cx: suivi.relancer_dues(cx, r["prevue_a"] + timedelta(hours=1)))
-    assert (
-        len(env.lignes("select id from messages where cle_idempotence like 'envoi:relance:%%'"))
-        == 1
-    )
-    # la relance part, sans réponse : plus de WhatsApp, un humain prend le relais (40)
-    envoyer_tout(env, relance["id"])
-    assert env.avec_cx(lambda cx: suivi.planifier_suivi(cx, relance["id"], r["prevue_a"])) == (
-        "humain"
-    )
+    assert tot == {"envoyees": 0, "annulees": 0, "a_traiter": 0}
+    bilan = env.avec_cx(lambda cx: suivi.relancer_dues(cx, r["prevue_a"]))
+    assert bilan == {"envoyees": 0, "annulees": 0, "a_traiter": 1}
+    o = env.lignes("select statut::text, motif from commandes where id = %s", commande)[0]
+    assert (o["statut"], o["motif"]) == ("a_traiter", "pas_reponse")
     assert [a["type"] for a in env.lignes("select type from alertes")] == ["humain_requis"]
+    assert env.lignes("select id from messages where cle_idempotence like 'envoi:relance:%%'") == []
+    # une seule fois
+    env.avec_cx(lambda cx: suivi.relancer_dues(cx, r["prevue_a"] + timedelta(hours=1)))
+    assert len(env.lignes("select id from historique_statuts where nouveau = 'a_traiter'")) == 1
 
 
-def test_rappel_2h_si_le_client_s_est_tu_et_annule_s_il_repond(env: Env) -> None:
+def test_a_repondu_puis_s_est_tu_une_relance_2_h_apres_son_message(env: Env) -> None:
     client, commande = env.client(1)
     p = env.programmer(client, commande, TEXTE)
     assert p.message_id is not None and p.envoyer_apres is not None
     envoyer_tout(env, p.message_id)
     conv = env.lignes("select id from conversations")[0]["id"]
+    ecrit = p.envoyer_apres + timedelta(minutes=2)
     env.executer(
         "insert into messages (conversation_id, auteur, contenu, cree_le)"
         " values (%s, 'client', 'Oui, c''est combien la livraison ?', %s)",
         conv,
-        p.envoyer_apres + timedelta(minutes=2),
+        ecrit,
     )
     reponse = env.programmer(
         client, commande, "La livraison est offerte à Abidjan.", usage="reponse", reference="2",
-        maintenant=p.envoyer_apres + timedelta(minutes=3),
+        maintenant=ecrit + timedelta(minutes=1),
     )  # fmt: skip
     assert reponse.message_id is not None
     envoyer_tout(env, reponse.message_id)
-    a = p.envoyer_apres + timedelta(minutes=4)
-    assert env.avec_cx(lambda cx: suivi.planifier_suivi(cx, reponse.message_id, a)) == "rappel_2h"
-    # le client répond avant : le rappel n'a plus lieu d'être
+    a = ecrit + timedelta(minutes=2)
+    assert env.avec_cx(lambda cx: suivi.planifier_suivi(cx, reponse.message_id, a)) == "relance"
+    r = env.lignes("select type, prevue_a from relances_planifiees")[0]
+    assert (r["type"], r["prevue_a"]) == ("relance", ecrit + timedelta(hours=2))  # 41b
+    bilan = env.avec_cx(lambda cx: suivi.relancer_dues(cx, r["prevue_a"], random.Random(1)))
+    assert bilan == {"envoyees": 1, "annulees": 0, "a_traiter": 0}
+    relance = env.lignes(
+        "select id, contenu from messages where cle_idempotence like 'envoi:relance:%%'"
+    )[0]
+    assert "Awa" in relance["contenu"]
+    # la relance part, sans réponse : 4 h après, « À traiter » et appel (41f)
+    envoyer_tout(env, relance["id"])
+    quand = env.lignes("select envoye_le from messages where id = %s", relance["id"])[0]
+    assert (
+        env.avec_cx(lambda cx: suivi.planifier_suivi(cx, relance["id"], quand["envoye_le"]))
+        == "humain_4h"
+    )
+    # et pas de 2e relance tant qu'il n'a pas répondu (38)
+    encore = env.programmer(
+        client, commande, "Awa, tu as pu voir ?", usage="relance", reference="r2",
+        maintenant=quand["envoye_le"] + timedelta(hours=3),
+    )  # fmt: skip
+    assert encore.refus == "regle_38"
+
+
+def test_relance_annulee_si_le_client_repond(env: Env) -> None:
+    client, commande = env.client(1)
+    p = env.programmer(client, commande, TEXTE)
+    assert p.message_id is not None and p.envoyer_apres is not None
+    envoyer_tout(env, p.message_id)
+    env.avec_cx(lambda cx: suivi.planifier_suivi(cx, p.message_id, p.envoyer_apres))
+    # le client répond avant les 4 h : plus personne n'a à l'appeler
     assert recu(env, message_client(env, "+2250701000001", "D'accord pour demain", "m9"))
     assert env.lignes("select annulee_le is not null as a from relances_planifiees") == [
         {"a": True}
     ]
-
-
-def test_trois_messages_du_robot_sans_reponse_au_plus_par_commande(env: Env) -> None:
-    client, commande = env.client(1)
-    for jour in range(3):  # un par jour : la règle 38 (2 par jour) ne joue pas
-        quand = T0 + timedelta(days=jour)
-        texte = f"Bonjour Awa, message n°{jour + 1} pour ta commande. Tu confirmes ?"
-        p = env.programmer(
-            client, commande, texte, usage="suivi", reference=str(jour), maintenant=quand
-        )
-        assert p.message_id is not None, p.refus
-        envoyer_tout(env, p.message_id)
-    quatrieme = env.programmer(
-        client, commande, "Bonjour Awa, toujours là ?", usage="suivi", reference="4",
-        maintenant=T0 + timedelta(days=3),
-    )  # fmt: skip
-    assert quatrieme.refus == "regle_37"
 
 
 def test_report_au_jour_demande(env: Env) -> None:
