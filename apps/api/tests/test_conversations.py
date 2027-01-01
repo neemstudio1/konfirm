@@ -127,6 +127,14 @@ def test_reponse_humaine_par_la_file_anti_blocage(env: Env, proprio: Any) -> Non
     stop = proprio.post(f"/conversations/{env.conversation}/messages", {"texte": "Pardon."})
     assert stop.status_code == 409
     assert len(env.deposees) == 1
+    # numéro supprimé : la conversation se lit encore, mais on n'y répond plus
+    env.d.un("update clients set stop = false where id = %s returning id", env.client)
+    env.d.un("update numeros_whatsapp set statut = 'supprime', supprime_le = now() returning id")
+    fiche = proprio.get(f"/conversations/{env.conversation}").json()
+    assert fiche["conversation"]["numero_supprime"] and len(fiche["messages"]) == 3
+    ferme = proprio.post(f"/conversations/{env.conversation}/messages", {"texte": "Bonjour."})
+    assert ferme.status_code == 409 and "supprimé" in ferme.json()["detail"]
+    assert len(env.deposees) == 1
     assert alerte  # l'alerte se règle quand le worker a mis la réponse en file (worker)
 
 

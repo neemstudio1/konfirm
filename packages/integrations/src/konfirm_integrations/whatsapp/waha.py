@@ -243,6 +243,11 @@ class Waha:
         await self._appel("POST", f"/api/sessions/{nom}/stop", accepter_404=True)
         await self._appel("POST", f"/api/sessions/{nom}/logout", accepter_404=True)
 
+    async def supprimer(self, session: str) -> None:
+        """Déconnecte l'appareil, puis efface la session et sa configuration chez WAHA."""
+        await self.deconnecter(session)
+        await self._appel("DELETE", f"/api/sessions/{quote(session, safe='')}", accepter_404=True)
+
     async def qr(self, session: str) -> str:
         """Le QR à scanner, en image prête pour une balise <img> (data:image/png;base64,…)."""
         reponse = await self._appel(

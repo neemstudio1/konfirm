@@ -97,7 +97,7 @@ async def _numero(cx: Connexion, membre: Membre, numero_id: UUID) -> dict[str, A
         await cx.execute(
             "select n.id, n.boutique_id, n.libelle, n.numero, n.statut, n.session_waha"
             " from numeros_whatsapp n join boutiques b on b.id = n.boutique_id"
-            " where n.id = %s and b.organisation_id = %s",
+            " where n.id = %s and b.organisation_id = %s and n.statut <> 'supprime'",
             (numero_id, membre.organisation_id),
         )
     ).fetchone()
@@ -169,7 +169,8 @@ async def numeros(membre: Voir, cx: BdD) -> dict[str, Any]:
             "   join conversations c on c.id = m.conversation_id where c.numero_id = n.id)"
             "   as en_file"
             " from numeros_whatsapp n join boutiques b on b.id = n.boutique_id"
-            " where b.organisation_id = %s order by b.nom, n.libelle",
+            " where b.organisation_id = %s and n.statut <> 'supprime'"
+            " order by b.nom, n.libelle",
             (maintenant - timedelta(hours=24), membre.organisation_id),
         )
     ).fetchall()
@@ -328,6 +329,28 @@ async def deconnecter(numero_id: UUID, membre: Gerer, cx: BdD, waha: WahaD) -> d
     await cx.execute("update numeros_whatsapp set statut = 'deconnecte' where id = %s", (n["id"],))
     await journaliser(cx, membre, "deconnecter_whatsapp", "numero_whatsapp", n["id"])
     return {"etat": "deconnecte"}
+
+
+@routeur.post("/numeros/{numero_id}/supprimer")
+async def supprimer(numero_id: UUID, membre: Gerer, cx: BdD, waha: WahaD) -> dict[str, str]:
+    """Le numéro disparaît de Konfirm et de WAHA. Ses conversations restent lisibles : ce sont
+    des faits. Ses messages encore en file ne partiront pas (le worker les abandonne)."""
+    n = await _numero(cx, membre, numero_id)
+    try:
+        await waha.supprimer(n["session_waha"])
+    except EchecWaha as e:
+        journal.error("suppression de la session impossible : %s", e)
+        raise WAHA_MUET from None
+    await cx.execute(
+        "update numeros_whatsapp set statut = 'supprime', supprime_le = now() where id = %s",
+        (n["id"],),
+    )
+    await journaliser(
+        cx, membre, "supprimer_whatsapp", "numero_whatsapp", n["id"],
+        avant={"libelle": n["libelle"], "statut": n["statut"]},
+    )  # fmt: skip
+    journal.info("numéro %s supprimé", masquer(n["numero"]))
+    return {"etat": "supprime"}
 
 
 @routeur.post("/numeros/{numero_id}/restrictions/{restriction_id}/lever")

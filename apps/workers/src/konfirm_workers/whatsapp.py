@@ -135,6 +135,8 @@ async def recevoir(
     if numero is None:
         journal.warning("événement WAHA pour une session inconnue : ignoré")
         return Bilan("ignore")
+    if numero["statut"] == "supprime":  # sa session est effacée : plus rien ne le concerne
+        return Bilan("ignore")
     match evenement.contenu:
         case ChangementStatut() as changement:
             await _changer_statut(cx, waha, numero, changement)

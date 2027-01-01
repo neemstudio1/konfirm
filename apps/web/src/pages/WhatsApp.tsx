@@ -13,6 +13,7 @@ import {
   Settings2,
   ShieldCheck,
   Smartphone,
+  Trash2,
   TriangleAlert,
   Unplug,
 } from 'lucide-react'
@@ -449,6 +450,15 @@ function Reglages({
   const [libelle, setLibelle] = useState(n.libelle)
   const [min, setMin] = useState(n.delai_min_s)
   const [max, setMax] = useState(n.delai_max_s)
+  const [confirmer, setConfirmer] = useState(false)
+  const supprimer = async () => {
+    const r = await envoyer(`/whatsapp/numeros/${n.id}/supprimer`, { methode: 'POST' })
+    if (r) {
+      toast('Numéro supprimé')
+      onChange()
+      onClose()
+    }
+  }
   const enregistrer = async () => {
     const r = await envoyer(`/whatsapp/numeros/${n.id}`, {
       methode: 'PATCH',
@@ -505,6 +515,36 @@ function Reglages({
             />
           </span>
         </label>
+        <div className="flex flex-col gap-2 border-t border-line pt-4">
+          <b>Supprimer ce numéro</b>
+          <span className="text-muted">
+            Il se déconnecte de WhatsApp et disparaît de Konfirm. Ses conversations restent
+            lisibles. Si tu le rajoutes plus tard, sa chauffe reprend depuis le début.
+          </span>
+          {confirmer ? (
+            <span className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => setConfirmer(false)}>
+                Garder le numéro
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={enCours}
+                onClick={() => void supprimer()}
+              >
+                <Trash2 size={14} />
+                Oui, supprimer {n.numero}
+              </Button>
+            </span>
+          ) : (
+            <span>
+              <Button size="sm" variant="danger" onClick={() => setConfirmer(true)}>
+                <Trash2 size={14} />
+                Supprimer ce numéro
+              </Button>
+            </span>
+          )}
+        </div>
         <MessageErreur texte={erreur} />
       </div>
     </Modal>

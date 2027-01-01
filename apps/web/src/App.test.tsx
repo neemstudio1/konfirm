@@ -522,6 +522,23 @@ describe('whatsapp', () => {
     expect(screen.getByPlaceholderText('+225 07 00 00 00 00')).toBeTruthy()
   })
 
+  test('supprimer un numéro depuis ses réglages, après confirmation', async () => {
+    const appels: string[] = []
+    const api: Api = async <T,>(chemin: string, options?: { methode?: string }) => {
+      if (options?.methode) appels.push(`${options.methode} ${chemin}`)
+      return (REPONSES[chemin] ?? []) as T
+    }
+    ouvrir('/whatsapp', { api })
+    expect(await screen.findByText('Kola · Côte d’Ivoire')).toBeTruthy()
+    const reglages = screen.getAllByRole('button', { name: /Réglages/ })[0]
+    if (!reglages) throw new Error('bouton Réglages absent')
+    fireEvent.click(reglages)
+    fireEvent.click(screen.getByRole('button', { name: /Supprimer ce numéro/ }))
+    expect(appels).toEqual([]) // rien sans confirmation
+    fireEvent.click(screen.getByRole('button', { name: /Oui, supprimer/ }))
+    await waitFor(() => expect(appels).toEqual(['POST /whatsapp/numeros/n1/supprimer']))
+  })
+
   test('sans le droit de modifier, ni connexion ni déconnexion', async () => {
     ouvrir('/whatsapp', { droits: ['configuration.voir'] })
     expect(await screen.findByText('Kola · Côte d’Ivoire')).toBeTruthy()

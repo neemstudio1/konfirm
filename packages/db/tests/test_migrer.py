@@ -21,6 +21,7 @@ def test_socle_et_relance_sans_effet(url_bd: str) -> None:
         "0012_envoi.sql",
         "0013_alertes_relances.sql",
         "0014_regles_envoi_janvier.sql",
+        "0015_supprimer_numero.sql",
     ]
     assert migrer(url_bd) == []
     with psycopg.connect(url_bd) as cx:
