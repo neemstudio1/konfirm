@@ -207,7 +207,8 @@ export default function Conversations() {
           </div>
         </Card>
         {courante ? (
-          <Conversation id={courante} onChange={recharger} />
+          // Une clé par conversation : le brouillon et l'erreur ne suivent pas au changement.
+          <Conversation key={courante} id={courante} onChange={recharger} />
         ) : (
           <Card className="p-10 text-center text-muted lg:col-span-2">Aucune conversation.</Card>
         )}
