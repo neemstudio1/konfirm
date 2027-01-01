@@ -252,6 +252,49 @@ def test_nouveau_numero_rien_d_automatique_pendant_j0(env: Env) -> None:
     assert humain.envoyer_apres is not None and humain.envoyer_apres < T0 + timedelta(hours=1)
 
 
+def test_numero_supprime_ses_messages_ne_partent_pas_et_le_client_change_de_numero(
+    env: Env,
+) -> None:
+    client, commande = env.client(1)
+    p = env.programmer(client, commande, TEXTE)
+    assert p.message_id is not None and p.envoyer_apres is not None
+    conv = env.lignes("select id from conversations")[0]["id"]
+    autre, _ = env.ajouter_numero("+2250700000088", age_jours=90, palier=7)
+    env.executer(
+        "update numeros_whatsapp set statut = 'supprime', supprime_le = now() where id = %s",
+        env.numero,
+    )
+    # le message en file est abandonné, jamais envoyé
+    assert env.envoyer(p.envoyer_apres).resultat == "refuse"
+    assert env.waha.appels == []
+    assert env.lignes("select statut_envoi from messages") == [{"statut_envoi": "echec"}]
+    # un humain ne répond plus depuis la conversation du numéro supprimé…
+    humain = env.avec_cx(
+        lambda cx: envoi.programmer(
+            cx, boutique_id=env.boutique, client_id=client, conversation_id=conv,
+            usage="humain", texte="Bonjour Awa.", reference="h", auteur="humain", maintenant=T0,
+        )
+    )  # fmt: skip
+    assert humain.refus == "numero_supprime"
+    # … et sa prochaine commande passe par un autre numéro de la boutique
+    with psycopg.connect(env.url, autocommit=True, row_factory=dict_row) as cx:
+        commande2 = env.un(
+            cx,
+            "insert into commandes (boutique_id, shopify_id, produit_id, client_id, montant,"
+            " recue_le, statut) values (%s, '2', %s, %s, 9000, %s, 'nouvelle') returning id",
+            env.boutique, env.produit, client, T0 - timedelta(minutes=5),
+        )  # fmt: skip
+    texte2 = "Bonjour Awa, ta 2e commande est bien reçue. Tu confirmes ?"
+    p2 = env.programmer(client, commande2, texte2, reference="2")
+    assert p2.message_id is not None, p2.refus
+    numeros = env.lignes(
+        "select c.numero_id from messages m join conversations c on c.id = m.conversation_id"
+        " where m.id = %s",
+        p2.message_id,
+    )
+    assert numeros == [{"numero_id": autre}]
+
+
 def test_vingt_messages_espaces_de_8_h_a_21_h_sans_texte_identique(env: Env) -> None:
     prevues = []
     for rang in range(20):

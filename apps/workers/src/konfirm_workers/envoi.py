@@ -401,19 +401,25 @@ async def programmer(
         return Programme(None, None, "garde_fou")
     numeros = await (
         await cx.execute(
-            "select id from numeros_whatsapp where boutique_id = %s order by id", (boutique_id,)
+            "select id from numeros_whatsapp where boutique_id = %s and statut <> 'supprime'"
+            " order by id",
+            (boutique_id,),
         )
     ).fetchall()
-    # La conversation donnée (réponse d'un humain), sinon la plus récente du client (règle 10).
+    # La conversation donnée (réponse d'un humain), sinon la plus récente du client (règle 10) sur
+    # un numéro qui existe encore : après une suppression, le client passe sur un autre numéro.
     existante = await (
         await cx.execute(
-            "select c.id, c.numero_id, c.reprise_en_main from conversations c"
+            "select c.id, c.numero_id, c.reprise_en_main, n.statut from conversations c"
             " join numeros_whatsapp n on n.id = c.numero_id"
             " where c.client_id = %s and n.boutique_id = %s and (%s::uuid is null or c.id = %s)"
+            " and (%s::uuid is not null or n.statut <> 'supprime')"
             " order by c.dernier_message_le desc nulls last limit 1",
-            (client_id, boutique_id, conversation_id, conversation_id),
+            (client_id, boutique_id, conversation_id, conversation_id, conversation_id),
         )
     ).fetchone()
+    if existante and existante["statut"] == "supprime":
+        return Programme(None, None, "numero_supprime")
     if existante and existante["reprise_en_main"] and not humain and usage != "excuse":
         return Programme(None, None, "reprise_en_main")  # un humain a repris : l'agent se tait
     candidats = []
@@ -607,6 +613,9 @@ async def envoyer_suivant(
         await _abandonner(cx, f, "echec", "envoi interrompu")
         await alerter(cx, n, "whatsapp_envoi_incertain", {"message_id": f["message_id"]})
         return Resultat("incertain", await _prochain(cx, numero_id))
+    if n["statut"] == "supprime":  # ses messages encore en file ne partiront jamais
+        await _abandonner(cx, f, "echec", "numero_supprime")
+        return Resultat("refuse", await _prochain(cx, numero_id))
     if n["statut"] != "connecte":
         await _reporter(cx, f, maintenant + timedelta(minutes=10), f"numero_{n['statut']}")
         return Resultat("bloque", await _prochain(cx, numero_id))

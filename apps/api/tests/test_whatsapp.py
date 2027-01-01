@@ -46,6 +46,14 @@ class FauxWaha:
         self.deconnectes.append(session)
         self.etats[session] = EtatSession("STOPPED", None)
 
+    async def supprimer(self, session: str) -> None:
+        if self.panne:
+            from konfirm_integrations.whatsapp.waha import EchecWaha
+
+            raise EchecWaha("WAHA injoignable")
+        self.sessions.pop(session, None)
+        self.etats.pop(session, None)
+
     async def actualiser_webhook(self, session: str, meta: dict[str, str], url: str) -> bool:
         if session not in self.sessions:
             return False
@@ -213,6 +221,38 @@ def test_droits_seule_la_direction_connecte_un_numero(
     assert autre.get("/whatsapp/numeros").json() == {"numeros": [], "boutiques": []}
     assert autre.get(f"/whatsapp/numeros/{numero_id}/connexion").status_code == 404
     assert autre.post("/whatsapp/numeros", corps).status_code == 404
+    # supprimer : ni la confirmatrice, ni une autre organisation
+    assert conf.post(f"/whatsapp/numeros/{numero_id}/supprimer").status_code == 403
+    assert autre.post(f"/whatsapp/numeros/{numero_id}/supprimer").status_code == 404
+    assert env.lignes("select statut from numeros_whatsapp") == [{"statut": "en_attente"}]
+
+
+def test_supprimer_un_numero_puis_le_rajouter(env: Env, proprio: Any, kola: Any) -> None:
+    corps = {"boutique_id": str(kola), "libelle": "Kola CI", "numero": "+2250700000099"}
+    numero_id = proprio.post("/whatsapp/numeros", corps).json()["id"]
+    session = env.lignes("select session_waha from numeros_whatsapp")[0]["session_waha"]
+    # WAHA en panne : rien ne change
+    env.waha.panne = True
+    assert proprio.post(f"/whatsapp/numeros/{numero_id}/supprimer").status_code == 503
+    env.waha.panne = False
+    r = proprio.post(f"/whatsapp/numeros/{numero_id}/supprimer")
+    assert r.status_code == 200 and r.json() == {"etat": "supprime"}
+    # la session est effacée chez WAHA, le numéro disparaît de l'écran… mais sa ligne reste
+    assert session not in env.waha.sessions
+    assert proprio.get("/whatsapp/numeros").json()["numeros"] == []
+    ligne = env.lignes("select statut, supprime_le from numeros_whatsapp")[0]
+    assert ligne["statut"] == "supprime" and ligne["supprime_le"] is not None
+    assert "supprimer_whatsapp" in [
+        a["action"] for a in env.lignes("select action from journal_audit")
+    ]
+    # plus rien ne se fait sur un numéro supprimé
+    assert proprio.post(f"/whatsapp/numeros/{numero_id}/supprimer").status_code == 404
+    assert proprio.get(f"/whatsapp/numeros/{numero_id}/connexion").status_code == 404
+    # le même numéro se rajoute : une nouvelle ligne, qui chauffera depuis le début
+    nouveau = proprio.post("/whatsapp/numeros", corps)
+    assert nouveau.status_code == 201 and nouveau.json()["id"] != numero_id
+    assert len(env.lignes("select id from numeros_whatsapp")) == 2
+    assert proprio.post("/whatsapp/numeros", corps).status_code == 409  # pas deux fois actif
 
 
 # --- J09 : santé d'envoi et arrêts ------------------------------------------------------------

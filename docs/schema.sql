@@ -408,7 +408,7 @@ create table numeros_whatsapp (                          -- J08 : un numéro app
   libelle text not null,
   numero text not null,                                    -- E.164
   mode mode_whatsapp not null default 'qr',
-  statut text not null default 'en_attente',               -- connecte | deconnecte | en_attente | pause
+  statut text not null default 'en_attente',               -- connecte | deconnecte | en_attente | pause | supprime (0015)
   plafond_jour int not null default 300,                   -- inutilisée depuis le 1er janv. 2027 (règle 2 : aucune limite)
   delai_min_s int not null default 45, delai_max_s int not null default 120,  -- règle 11
   montee_en_charge_jour int not null default 1,            -- règle 5 : un palier par jour
@@ -419,8 +419,10 @@ create table numeros_whatsapp (                          -- J08 : un numéro app
   chauffe_depuis timestamptz,                              -- J09 : âge du numéro (règles 1-3), remis à zéro règle 55
   palier smallint not null default 0,                      -- J09 : palier de chauffe atteint (0 à 7, 0014)
   palier_le timestamptz,                                   -- J09 : dernier changement de palier (règles 5 et 20)
-  unique (boutique_id, numero)
+  supprime_le timestamptz                                  -- 0015 : supprimé, ses conversations restent
 );
+create unique index numeros_whatsapp_un_actif on numeros_whatsapp (boutique_id, numero)
+  where statut <> 'supprime';                              -- 0015 : le même numéro se rajoute après suppression
 create table conversations (                             -- J08 : organisation retrouvée par le numéro
   id uuid primary key default gen_random_uuid(),
   client_id uuid not null references clients(id),

@@ -55,6 +55,25 @@ def test_valeurs_par_defaut_du_pdf_anti_blocage(bd: Any) -> None:
     refuse(bd, "update numeros_whatsapp set delai_max_s = 10 where id = %s", (n["id"],))
 
 
+def test_numero_supprime_garde_ses_conversations_et_se_rajoute(bd: Any) -> None:
+    x = boutique_avec_commande(bd, "p@kola.ci")
+    n = numero(bd, x["boutique"])
+    conv = conversation_et_message(bd, x, n)
+    # « supprimé » va toujours avec sa date, et inversement (0015)
+    refuse(bd, "update numeros_whatsapp set statut = 'supprime' where id = %s", (n["id"],))
+    refuse(bd, "update numeros_whatsapp set supprime_le = now() where id = %s", (n["id"],))
+    bd.execute(
+        "update numeros_whatsapp set statut = 'supprime', supprime_le = now() where id = %s",
+        (n["id"],),
+    )
+    # ses conversations restent ; le même numéro se rajoute, une seule fois actif
+    assert un(bd, "select numero_id as id from conversations where id = %s", (conv,)) == n["id"]
+    nouveau = numero(bd, x["boutique"])
+    assert nouveau["id"] != n["id"]
+    refuse(bd, "insert into numeros_whatsapp (boutique_id, libelle, numero) values (%s, 'a', %s)",
+           (x["boutique"], n["numero"]))  # fmt: skip
+
+
 def test_wa_lid_unique_par_boutique_et_jamais_un_telephone(bd: Any) -> None:
     x = boutique_avec_commande(bd, "p@kola.ci")
     bd.execute("update clients set wa_lid = '123456789@lid' where id = %s", (x["client"],))

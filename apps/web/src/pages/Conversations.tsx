@@ -62,6 +62,7 @@ type Fiche = {
     telephone: string | null
     stop: boolean
     numero: string
+    numero_supprime: boolean
     boutique: string
     reprise_en_main: boolean
     attend_humain: boolean
@@ -248,6 +249,8 @@ function Conversation({ id, onChange }: { id: string; onChange: () => void }) {
       </Card>
     )
   const c = f.conversation
+  // STOP ou numéro supprimé : la conversation se lit, mais plus personne n'y écrit.
+  const fermee = c.stop || c.numero_supprime
 
   const reprendre = async (oui: boolean) => {
     if (await envoyer(`/conversations/${id}/reprise`, { methode: 'POST', corps: { oui } })) {
@@ -281,7 +284,7 @@ function Conversation({ id, onChange }: { id: string; onChange: () => void }) {
             </span>
           </div>
           {f.commande && <StatusBadge s={f.commande.statut} />}
-          {gerer && !c.stop && (
+          {gerer && !fermee && (
             <Button
               onClick={() => void reprendre(!c.reprise_en_main)}
               className={cx(c.reprise_en_main && 'border-accent text-accent')}
@@ -315,6 +318,11 @@ function Conversation({ id, onChange }: { id: string; onChange: () => void }) {
               <TriangleAlert size={14} />
               Ce client a demandé STOP : plus aucun message, sur aucun numéro.
             </span>
+          ) : c.numero_supprime ? (
+            <span className="flex items-center gap-2 text-xs text-muted">
+              <TriangleAlert size={14} />
+              Le numéro de cette conversation a été supprimé : elle se lit seulement.
+            </span>
           ) : (
             <span className="flex items-center gap-2 text-xs text-muted">
               {c.reprise_en_main ? (
@@ -330,7 +338,7 @@ function Conversation({ id, onChange }: { id: string; onChange: () => void }) {
               )}
             </span>
           )}
-          {gerer && !c.stop && (
+          {gerer && !fermee && (
             <>
               <div className="flex flex-wrap gap-1.5">
                 {RAPIDES.map((r) => (

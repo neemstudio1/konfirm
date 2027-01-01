@@ -58,6 +58,7 @@ async def _conversation(cx: Connexion, membre: Membre, conversation_id: UUID) ->
         await cx.execute(
             "select c.id, c.client_id, c.commande_id, c.reprise_en_main, c.non_lu,"
             " cl.nom as client, cl.telephone, cl.stop, n.libelle as numero, b.nom as boutique,"
+            " n.statut = 'supprime' as numero_supprime,"
             " b.domaine_shopify, exists (select 1 from alertes a where a.objet_id = c.id"
             "   and a.type = 'humain_requis' and a.reglee_le is null) as attend_humain,"
             " exists (select 1 from messages r where r.conversation_id = c.id"
@@ -171,6 +172,11 @@ async def repondre(
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             "Ce client a demandé STOP : plus aucun message, sur aucun numéro",
+        )
+    if c["numero_supprime"]:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Le numéro de cette conversation a été supprimé : elle se lit seulement",
         )
     texte = corps.texte.strip()
     problemes = verifier_texte(texte, c["client_a_ecrit"], [c["domaine_shopify"]])
