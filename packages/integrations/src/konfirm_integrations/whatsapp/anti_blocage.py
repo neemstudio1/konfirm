@@ -2,13 +2,14 @@
 
 L'horloge (`maintenant`) et le hasard (`alea`) sont toujours fournis : les tests rejouent des
 journées entières avec une horloge simulée, sans attendre. Toutes les valeurs viennent de
-`reglages` (le PDF du 13 déc. 2026) ; aucune n'est écrite ici.
+`reglages` (le PDF du 1er janv. 2027) ; aucune n'est écrite ici.
 
 Le worker s'en sert pour :
 - choisir le numéro d'un nouveau client (règles 4 et 10) ;
-- prévoir l'heure d'un envoi (`prochain_creneau`, règles 1-3, 8, 11-20, 22, 27, 52-54) ;
-- refuser un message interdit (`garde_suivi`, règles 9, 27, 37-39, 43-44 ; `verifier_texte`,
-  règles 28-35) ;
+- prévoir l'heure d'un envoi (`prochain_creneau`, J0, règles 1-3, 8, 11-20, 22, 27, 41e,
+  52-54) ;
+- refuser un message interdit (`garde_suivi`, règles 9, 27, 37-39, 41a-41g, 43-44 ;
+  `verifier_texte`, règles 28-35) ;
 - jouer l'attitude humaine (`gestes`, règles 21-26) ;
 - surveiller et sanctionner un numéro (`evaluer`, `sanctions`, `palier_suivant`, règles 5, 6,
   20, 46-55).
@@ -53,7 +54,7 @@ BLOQUE_NOUVEAUX = BLOQUE_TOUT | {"sans_nouveaux"}
 @dataclass(frozen=True)
 class Envoi:
     le: datetime
-    nouvelle: bool = False  # premier message d'une conversation ouverte par nous (règles 1 et 7)
+    nouvelle: bool = False  # message à un inconnu, qui n'a jamais écrit (règles 1, 3, 14 et 17)
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,6 @@ class Numero:
     chauffe_depuis: datetime | None
     palier: int = 0
     connecte_le: datetime | None = None
-    plafond_jour: int = 300
     delai_min_s: int = 45
     delai_max_s: int = 120
     restrictions: Sequence[Restriction] = ()
@@ -82,16 +82,17 @@ class Numero:
 
 @dataclass(frozen=True)
 class Quotas:
-    nouvelles_jour: int
-    messages_jour: int
-    messages_heure: int
+    nouvelles_jour: int  # inconnus contactés sur 24 h (règle 1)
+    nouvelles_heure: int  # inconnus contactés sur 1 h (règle 3) ; les réponses : aucune limite (2)
 
 
 @dataclass(frozen=True)
 class Demande:
     fuseau: ZoneInfo  # fuseau du client (règle 16)
-    nouvelle: bool = False  # on ouvre la conversation (règles 1 et 11)
+    nouvelle: bool = False  # on écrit en premier à un inconnu (règles 1, 3, 11, 14 et 17)
     inconnu: bool = False  # le client ne nous a jamais écrit (règle 8)
+    automatique: bool = True  # agent ou système ; un humain écrit dès J0
+    relance: bool = False  # règles 41e et 52
     message_client_le: datetime | None = None  # on répond à ce message (règle 22)
     # Dernier message du client, même si on lui a déjà répondu ou si une réponse attend en file :
     # dans l'heure qui suit, nos messages ne sont ni premiers messages ni relances (règle 16).
@@ -110,7 +111,7 @@ def actives(n: Numero, t: datetime) -> list[Restriction]:
     return [r for r in n.restrictions if r.active(t)]
 
 
-# --- Volume (règles 1-3, 52, 54) ---------------------------------------------------------------
+# --- Volume (J0, règles 1-3, 52, 54) -----------------------------------------------------------
 
 
 def palier_de_l_age(chauffe_depuis: datetime | None, t: datetime) -> int:
@@ -139,11 +140,26 @@ def facteur_volume(n: Numero, t: datetime) -> float:
     return f
 
 
+def doublement(n: Numero, t: datetime) -> bool:
+    """Règle 2 : délais doublés au-delà de 50 (J1-3), 100 (J4-7) ou 200 (J8-21) messages envoyés
+    sur 24 h. Après J21, plus de doublement."""
+    if n.chauffe_depuis is None or t < n.chauffe_depuis:
+        return False
+    jours = (t - n.chauffe_depuis).days
+    seuils = [m for j, m in R.DOUBLEMENT_APRES if jours >= j]
+    if not seuils or jours > R.DOUBLEMENT_JUSQU_AU_JOUR:
+        return False
+    return sum(1 for e in n.envois if t - timedelta(hours=24) < e.le <= t) >= seuils[-1]
+
+
 def facteur_cadence(n: Numero, t: datetime) -> float:
-    """Multiplie les intervalles : × 2 si ralenti (52) ; ÷ débit après une reconnexion (19)."""
+    """Multiplie les intervalles : × 2 si ralenti (52), × 2 au-delà du seuil de la règle 2,
+    ÷ débit après une reconnexion (19)."""
     f = 1.0
     if any(r.type == "ralentir" for r in actives(n, t)):
         f *= R.FACTEUR_RALENTIR
+    if doublement(n, t):
+        f *= R.FACTEUR_DOUBLEMENT
     if n.connecte_le is not None:
         ecoule = t - n.connecte_le - R.SILENCE_APRES_RECONNEXION
         if timedelta(0) <= ecoule < R.REMONTEE_APRES_RECONNEXION:
@@ -154,11 +170,10 @@ def facteur_cadence(n: Numero, t: datetime) -> float:
 
 def quotas(n: Numero, t: datetime, maintenant: datetime | None = None) -> Quotas:
     p, f = palier_effectif(n, t, maintenant), facteur_volume(n, t)
-    jour = min(R.MESSAGES_JOUR[p], n.plafond_jour)
+    jour = math.floor(R.INCONNUS_JOUR[p] * f)
     return Quotas(
-        nouvelles_jour=math.floor(R.NOUVELLES_CONVERSATIONS_JOUR[p] * f),
-        messages_jour=max(1, math.floor(jour * f)),
-        messages_heure=max(1, math.floor(R.MESSAGES_HEURE[p] * f)),
+        nouvelles_jour=jour,
+        nouvelles_heure=max(1, math.floor(R.INCONNUS_HEURE[p] * f)) if jour else 0,
     )
 
 
@@ -181,21 +196,25 @@ class Candidat:
 
 
 def charge(n: Numero, t: datetime) -> float:
-    """Part du quota de nouvelles conversations déjà utilisée sur 24 h."""
+    """Part du quota d'inconnus déjà utilisée sur 24 h."""
     q = quotas(n, t).nouvelles_jour
     return math.inf if q == 0 else nouvelles_24h(n, t) / q
 
 
 def choisir_numero(candidats: Sequence[Candidat], deja: str | None, t: datetime) -> str | None:
-    """Le numéro d'un client : toujours le même (10) ; sinon le moins chargé, en basculant sur
-    un autre dès 80 % du quota (4). None : aucun numéro utilisable, la commande attend."""
+    """Le numéro d'un client : toujours le même (10). Sinon, on remplit un numéro avant de passer
+    au suivant (4) : le plus chargé de ceux dont le quota d'inconnus n'est pas plein, le premier
+    de la liste à égalité. Tous pleins : le moins chargé (le message attend son quota). None :
+    aucun numéro utilisable, la commande attend."""
     if deja is not None:
         return deja
     utilisables = [c for c in candidats if c.connecte and not bloque_nouveaux(c.numero, t)]
     if not utilisables:
         return None
-    sous_le_seuil = [c for c in utilisables if charge(c.numero, t) < R.REMPLISSAGE_AVANT_BASCULE]
-    return min(sous_le_seuil or utilisables, key=lambda c: charge(c.numero, t)).id
+    pas_pleins = [c for c in utilisables if charge(c.numero, t) < R.REMPLISSAGE_AVANT_BASCULE]
+    if pas_pleins:
+        return max(pas_pleins, key=lambda c: charge(c.numero, t)).id
+    return min(utilisables, key=lambda c: charge(c.numero, t)).id
 
 
 # --- Heure d'envoi (règles 1-3, 8, 11-20, 22, 27) ---------------------------------------------
@@ -236,12 +255,12 @@ def dans_la_plage(t: datetime, fuseau: ZoneInfo) -> datetime:
     return local.astimezone(t.tzinfo) if local.astimezone(t.tzinfo) > t else t
 
 
-def _serie_courante(dates: list[datetime], t: datetime) -> list[datetime]:
-    """Les envois d'affilée juste avant t, sans pause de 5 min ou plus (règle 14)."""
+def _serie_courante(dates: list[datetime], t: datetime, coupure: timedelta) -> list[datetime]:
+    """Les envois d'affilée juste avant t, sans pause de `coupure` ou plus (règle 14)."""
     serie: list[datetime] = []
     for d in sorted((d for d in dates if d <= t), reverse=True):
         reference = serie[-1] if serie else t
-        if reference - d >= timedelta(minutes=R.PAUSE_SERIE_MIN[0]):
+        if reference - d >= coupure:
             break
         serie.append(d)
     return serie
@@ -252,27 +271,47 @@ def prochain_creneau(n: Numero, d: Demande, maintenant: datetime, alea: Alea) ->
     # Tirages faits une seule fois : l'heure prévue ne dérive pas d'un passage à l'autre.
     if d.affilee:
         intervalle = alea.uniform(*R.ESPACEMENT_AFFILEE_S)  # règle 27
-    elif d.nouvelle:
+    elif d.nouvelle or d.relance:
         bas = max(n.delai_min_s, R.INTERVALLE_NOUVELLE_CONVERSATION_S[0])
         haut = max(n.delai_max_s, R.INTERVALLE_NOUVELLE_CONVERSATION_S[1], bas)
-        intervalle = alea.uniform(bas, haut)  # règle 11 (et réglage du numéro, plus prudent)
-        if d.inconnu:
+        intervalle = alea.uniform(bas, haut)  # règles 11 et 41e (et réglage, plus prudent)
+        if d.nouvelle and d.inconnu:
             intervalle *= alea.uniform(*R.FACTEUR_INCONNU)  # règle 8
     else:
         intervalle = alea.uniform(*R.INTERVALLE_CONVERSATION_OUVERTE_S)  # règle 12
     reponse = timedelta(seconds=alea.uniform(*R.REPONSE_APRES_S))
-    taille_serie = round(alea.uniform(*R.TAILLE_SERIE))
-    pause_serie = timedelta(minutes=alea.uniform(*R.PAUSE_SERIE_MIN))
 
-    toutes = [e.le for e in n.envois]
+    # Un humain passe devant les messages du robot encore prévus : seuls comptent pour lui les
+    # envois déjà partis (le robot, revérifié au moment d'envoyer, se décale derrière lui).
+    toutes = [e.le for e in n.envois if d.automatique or e.le <= maintenant]
     nouvelles = [e.le for e in n.envois if e.nouvelle]
+    # Règle 14 : les inconnus font leur propre série ; les réponses, la leur.
+    if d.nouvelle:
+        serie_de, coupure = nouvelles, timedelta(minutes=R.PAUSE_SERIE_INCONNUS_MIN[0])
+        taille_serie = round(alea.uniform(*R.SERIE_INCONNUS))
+        pause_serie = timedelta(minutes=alea.uniform(*R.PAUSE_SERIE_INCONNUS_MIN))
+    else:
+        serie_de, coupure = toutes, timedelta(minutes=R.PAUSE_SERIE_REPONSES_MIN[0])
+        taille_serie = round(alea.uniform(*R.SERIE_REPONSES))
+        pause_serie = timedelta(minutes=alea.uniform(*R.PAUSE_SERIE_REPONSES_MIN))
     t = max(maintenant, d.au_plus_tot or maintenant)
     motif = "immediat"
     for _ in range(100):
         avant = t
-        # Arrêts en cours (51-55, WAHA) et pauses hors ligne (15).
+        # J0 : aucun envoi automatique pendant les 24 premières heures du numéro.
+        if d.automatique:
+            if n.chauffe_depuis is None:
+                return Creneau(None, "j0:pas_de_chauffe")
+            fin_j0 = n.chauffe_depuis + timedelta(days=R.AGE_DES_PALIERS_JOURS[1])
+            if t < fin_j0:
+                t, motif = fin_j0, "j0"
+        # Arrêts en cours (51-55, WAHA), pauses hors ligne (15), relances en pause si ralenti (52).
         for r in actives(n, t):
-            if r.type in BLOQUE_TOUT or (d.nouvelle and r.type == "sans_nouveaux"):
+            if (
+                r.type in BLOQUE_TOUT
+                or (d.nouvelle and r.type == "sans_nouveaux")
+                or (d.relance and r.type == "ralentir")
+            ):
                 if r.fin is None:
                     return Creneau(None, f"{r.type}:{r.motif}")
                 t, motif = max(t, r.fin), f"{r.type}:{r.motif}"
@@ -287,38 +326,37 @@ def prochain_creneau(n: Numero, d: Demande, maintenant: datetime, alea: Alea) ->
             ecart = max(intervalle * facteur_cadence(n, t), R.INTERVALLE_MIN_S)
             suivant = max(toutes) + timedelta(seconds=ecart)
             if t < suivant:
-                t, motif = suivant, "regle_11" if d.nouvelle else "regle_12"
-            # Pause après une série de 10 à 15 messages (14).
-            serie = _serie_courante(toutes, t)
-            if len(serie) >= taille_serie and t < serie[0] + pause_serie:
-                t, motif = serie[0] + pause_serie, "regle_14"
-        # Quotas sur 24 h et sur 1 h (1-3), réduits si ralenti ou en reprise (52, 54).
+                regle = "regle_11" if d.nouvelle else "regle_41e" if d.relance else "regle_12"
+                t, motif = suivant, regle
+        # Pause après une série : inconnus 10 à 15, réponses 15 à 20 messages (14).
+        serie = _serie_courante(serie_de, t, coupure)
+        if len(serie) >= taille_serie and t < serie[0] + pause_serie:
+            t, motif = serie[0] + pause_serie, "regle_14"
+        # Quotas d'inconnus sur 24 h et sur 1 h (1, 3), réduits si ralenti ou en reprise (52, 54).
+        # Les réponses n'ont pas de quota (2).
         q = quotas(n, t, maintenant)
         if d.nouvelle:
             if q.nouvelles_jour == 0:
                 if n.chauffe_depuis is None:
                     return Creneau(None, "regle_1:pas_de_chauffe")
                 age = palier_de_l_age(n.chauffe_depuis, t)
-                if age == 0:  # J0 à J3 : aucun nouveau client ; premier palier à J4
+                if age == 0:  # J0 : aucun inconnu ; premier palier à J1
                     jours = R.AGE_DES_PALIERS_JOURS[1]
                     t, motif = n.chauffe_depuis + timedelta(days=jours), "regle_1"
                 else:  # ralenti ou en reprise au point de tomber à 0 : on retente plus tard
                     t, motif = t + timedelta(hours=1), "regle_1"
                 continue
-            limite = _apres_quota(nouvelles, q.nouvelles_jour, timedelta(hours=24), t)
-            if limite > t:
-                t, motif = limite, "regle_1"
-        for quota, fenetre, regle in (
-            (q.messages_jour, timedelta(hours=24), "regle_2"),
-            (q.messages_heure, timedelta(hours=1), "regle_3"),
-        ):
-            limite = _apres_quota(toutes, quota, fenetre, t)
-            if limite > t:
-                t, motif = limite, regle
-        # 6 h d'envoi au plus sur 24 h (17).
-        fenetre_jour = [x for x in toutes if t - timedelta(hours=24) < x <= t]
-        if duree_envoi([*fenetre_jour, t]) > R.DUREE_ENVOI_JOUR:
-            t, motif = min(fenetre_jour) + timedelta(hours=24, microseconds=1), "regle_17"
+            for quota, fenetre, regle in (
+                (q.nouvelles_jour, timedelta(hours=24), "regle_1"),
+                (q.nouvelles_heure, timedelta(hours=1), "regle_3"),
+            ):
+                limite = _apres_quota(nouvelles, quota, fenetre, t)
+                if limite > t:
+                    t, motif = limite, regle
+            # 6 h d'envoi aux inconnus au plus sur 24 h ; les réponses ne comptent pas (17).
+            fenetre_jour = [x for x in nouvelles if t - timedelta(hours=24) < x <= t]
+            if duree_envoi([*fenetre_jour, t]) > R.DUREE_ENVOI_INCONNUS_JOUR:
+                t, motif = min(fenetre_jour) + timedelta(hours=24, microseconds=1), "regle_17"
         # De 8 h à 21 h, heure du client, pour les premiers messages et les relances (16). Une
         # réponse dans l'heure au message du client n'en est pas une : elle part sans attendre.
         dans_l_echange = (
@@ -332,7 +370,7 @@ def prochain_creneau(n: Numero, d: Demande, maintenant: datetime, alea: Alea) ->
     return Creneau(t, motif)
 
 
-# --- Suivi d'une conversation (règles 9, 27, 37-39, 43-44) ------------------------------------
+# --- Suivi d'une conversation (règles 9, 27, 37-39, 41, 43-44) --------------------------------
 
 
 @dataclass(frozen=True)
@@ -341,6 +379,14 @@ class MessageConv:
     le: datetime
     usage: str | None = None  # nos messages : tiré de la clé d'idempotence
     commande_id: str | None = None
+
+
+def a_repondu(historique: Sequence[MessageConv], commande_recue_le: datetime | None) -> bool:
+    """Le client a écrit au moins une fois pour cette commande (règle 41a)."""
+    return any(
+        m.auteur == "client" and (commande_recue_le is None or m.le >= commande_recue_le)
+        for m in historique
+    )
 
 
 def garde_suivi(
@@ -354,16 +400,16 @@ def garde_suivi(
     """Le motif de refus, ou None si ce message est permis dans cette conversation."""
     bot = sorted((m for m in historique if m.auteur in ("agent", "systeme")), key=lambda m: m.le)
     client = sorted((m for m in historique if m.auteur == "client"), key=lambda m: m.le)
-    dernier_client = client[-1].le if client else None
     # 44 : après un stop, un seul message d'excuse, puis plus rien.
     if client_stop:
         excuses = sum(1 for m in bot if m.usage == "excuse")
         return None if usage == "excuse" and excuses < R.EXCUSES_APRES_STOP else "regle_44"
     de_la_commande = [m for m in bot if commande_id is None or m.commande_id == commande_id]
-    # 9 : pas de premier contact sur une commande de plus de 72 h.
+    repondu = a_repondu(historique, commande_recue_le)
+    # 9 : pas de premier contact sur une commande de plus de 72 h (elle passe « À traiter »).
     if (
         not de_la_commande
-        and not client
+        and not repondu
         and commande_recue_le is not None
         and maintenant - commande_recue_le > R.AGE_MAX_COMMANDE_PREMIER_CONTACT
     ):
@@ -371,29 +417,30 @@ def garde_suivi(
     # 43 : après le message de clôture, plus aucun message automatique.
     if any(m.usage == "cloture" for m in de_la_commande):
         return "regle_43"
-    sans_reponse = [m for m in de_la_commande if dernier_client is None or m.le > dernier_client]
-    # 37 : 3 messages sans réponse au plus par commande.
-    if len(sans_reponse) >= R.SANS_REPONSE_MAX_PAR_COMMANDE:
-        return "regle_37"
-    # 38 : 2 messages par jour au plus à un client silencieux.
-    silence_du_jour = [
-        m for m in bot
-        if (dernier_client is None or m.le > dernier_client + R.REPONSE_DANS_L_ECHANGE)
-        and maintenant - m.le < timedelta(hours=24)
-    ]  # fmt: skip
-    silencieux = dernier_client is None or maintenant > dernier_client + R.REPONSE_DANS_L_ECHANGE
-    if silencieux and len(silence_du_jour) >= R.MESSAGES_CLIENT_SILENCIEUX_JOUR:
-        return "regle_38"
-    # 39 : une seule relance, au moins 4 h après le premier message.
-    if usage == "relance":
-        if sum(1 for m in de_la_commande if m.usage == "relance") >= R.RELANCES_MAX:
+    # 41g : le rappel demandé par le client part le jour choisi ; ce n'est pas une relance.
+    if usage == "report":
+        return None
+    if not repondu:
+        # 39 : aucune relance d'un client qui n'a jamais répondu.
+        if usage == "relance":
             return "regle_39"
-        if de_la_commande and maintenant - de_la_commande[0].le < R.RELANCE_APRES:
-            return "regle_39"
-    # 27 : deux messages d'affilée au plus (une rafale : moins de 60 s entre deux).
+        # 37 : jamais répondu, un seul message, le premier.
+        return "regle_37" if de_la_commande else None
+    dernier_client = client[-1].le
+    apres = [m for m in bot if m.le > dernier_client]
+    # 41c : 2 relances au plus par commande (la 2e seulement s'il a répondu à la 1re).
+    relances = sum(1 for m in de_la_commande if m.usage == "relance")
+    if usage == "relance" and relances >= R.RELANCES_PAR_COMMANDE:
+        return "regle_41c"
+    # 38 et 41c : client silencieux (plus d'1 h sans écrire), un seul message par silence.
+    if usage == "relance" or maintenant > dernier_client + R.REPONSE_DANS_L_ECHANGE:
+        silence = [m for m in apres if m.le > dernier_client + R.REPONSE_DANS_L_ECHANGE]
+        if len(silence) >= R.MESSAGES_PAR_SILENCE:
+            return "regle_38"
+    # 27 : client qui répond, deux messages d'affilée au plus (une rafale : moins de 60 s).
     rafale = 0
     reference = maintenant
-    for m in reversed(sans_reponse):
+    for m in reversed(apres):
         if reference - m.le > timedelta(seconds=60):
             break
         rafale, reference = rafale + 1, m.le
@@ -628,7 +675,8 @@ def palier_suivant(
     montee_par_jour: int = R.PALIERS_PAR_JOUR_MAX,
 ) -> int:
     """Le palier après ce contrôle : un cran de moins après 72 h sans envoi (20) ; un de plus
-    au plus par jour, si l'âge le permet, que le numéro envoie et que tout est normal (5)."""
+    au plus par jour, si l'âge le permet, que le numéro envoie et que tout est normal (5). Au
+    palier 0 (J0), le robot n'envoie rien : le passage à J1 n'attend pas d'envoi."""
     if (
         derniere_activite is not None
         and palier > 0
@@ -640,8 +688,13 @@ def palier_suivant(
         normaux
         and min(montee_par_jour, R.PALIERS_PAR_JOUR_MAX) > 0
         and palier < palier_de_l_age(chauffe_depuis, maintenant)
-        and derniere_activite is not None
-        and maintenant - derniere_activite < timedelta(hours=24)
+        and (
+            palier == 0
+            or (
+                derniere_activite is not None
+                and maintenant - derniere_activite < timedelta(hours=24)
+            )
+        )
         and (palier_le is None or maintenant - palier_le >= timedelta(hours=24))
     ):
         return palier + 1

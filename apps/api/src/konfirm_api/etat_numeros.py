@@ -29,8 +29,9 @@ async def etat_numero(
     envois = await (
         await cx.execute(
             "select coalesce(m.envoye_le, f.envoyer_apres) as le,"
+            # À un inconnu : le client n'avait encore jamais écrit (règles 1, 3, 14 et 17).
             " not exists (select 1 from messages p where p.conversation_id = m.conversation_id"
-            "   and p.cree_le < m.cree_le) as nouvelle"
+            "   and p.auteur = 'client' and p.cree_le < m.cree_le) as nouvelle"
             " from messages m join conversations c on c.id = m.conversation_id"
             " left join file_envoi f on f.message_id = m.id"
             " where c.numero_id = %s and m.auteur in ('agent', 'systeme')"
@@ -43,7 +44,6 @@ async def etat_numero(
         chauffe_depuis=n["chauffe_depuis"],
         palier=n["palier"],
         connecte_le=n["connecte_le"],
-        plafond_jour=n["plafond_jour"],
         delai_min_s=n["delai_min_s"],
         delai_max_s=n["delai_max_s"],
         restrictions=[Restriction(**r) for r in restrictions],

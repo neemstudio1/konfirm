@@ -42,7 +42,6 @@ type Numero = {
   numero: string
   mode: 'qr' | 'cloud'
   statut: StatutNumero
-  plafond_jour: number
   delai_min_s: number
   delai_max_s: number
   sante: number
@@ -59,7 +58,6 @@ type Envoi = {
   prochain_palier_le: string | null
   nouveaux_24h: number
   nouveaux_max: number
-  envoyes_max: number
   par_heure_max: number
   restriction: Restriction | null
 }
@@ -449,13 +447,12 @@ function Reglages({
   const toast = useToast()
   const { envoyer, enCours, erreur } = useEnvoi()
   const [libelle, setLibelle] = useState(n.libelle)
-  const [plafond, setPlafond] = useState(n.plafond_jour)
   const [min, setMin] = useState(n.delai_min_s)
   const [max, setMax] = useState(n.delai_max_s)
   const enregistrer = async () => {
     const r = await envoyer(`/whatsapp/numeros/${n.id}`, {
       methode: 'PATCH',
-      corps: { libelle: libelle.trim(), plafond_jour: plafond, delai_min_s: min, delai_max_s: max },
+      corps: { libelle: libelle.trim(), delai_min_s: min, delai_max_s: max },
     })
     if (r) {
       toast('Réglages enregistrés')
@@ -481,18 +478,6 @@ function Reglages({
         <label className="flex flex-col gap-1.5 font-medium">
           Nom
           <Input value={libelle} maxLength={80} onChange={(e) => setLibelle(e.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1.5">
-          Limite de messages par jour : <b>{plafond}</b>
-          <input
-            type="range"
-            min={10}
-            max={300}
-            step={10}
-            value={plafond}
-            onChange={(e) => setPlafond(Number(e.target.value))}
-            className="accent-[var(--navy)]"
-          />
         </label>
         <label className="flex flex-col gap-1.5">
           Délai aléatoire entre deux nouvelles conversations :{' '}
@@ -540,7 +525,6 @@ export default function WhatsApp() {
   const boutiques = liste.donnees?.boutiques ?? []
   const actifs = S.filter((s) => s.statut === 'connecte').length
   const envoyes = S.reduce((a, s) => a + s.envoyes_aujourdhui, 0)
-  const plafond = S.reduce((a, s) => a + s.envoi.envoyes_max, 0)
   const sansNumero = boutiques.filter((b) => b.connectes === 0)
 
   const pause = async (s: Numero, oui: boolean) => {
@@ -594,12 +578,12 @@ export default function WhatsApp() {
             {actifs} / {S.length}
           </span>
         </Card>
-        <Card className="flex flex-col gap-1.5 p-4">
+        <Card className="flex flex-col gap-1 p-4">
           <span className="text-xs font-medium text-muted">Messages envoyés sur 24 h</span>
-          <span className="text-[26px] font-bold">
-            {envoyes} <span className="text-sm font-medium text-muted">/ {plafond}</span>
+          <span className="text-[26px] font-bold">{envoyes}</span>
+          <span className="text-xs text-muted">
+            Sans limite tant que le client répond : seuls les nouveaux clients sont limités
           </span>
-          <Barre v={envoyes} max={plafond} alerte />
         </Card>
         <Card className="flex flex-col gap-1 p-4">
           <span className="text-xs font-medium text-muted">Boutiques sans numéro actif</span>
@@ -674,14 +658,9 @@ export default function WhatsApp() {
               />
             )}
             <div className="grid grid-cols-1 gap-3 text-[12.5px] sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <span className="flex flex-wrap items-baseline justify-between gap-x-2 text-muted">
-                  Envoyés sur 24 h
-                  <b className="text-ink">
-                    {s.envoyes_aujourdhui} / {s.envoi.envoyes_max}
-                  </b>
-                </span>
-                <Barre v={s.envoyes_aujourdhui} max={s.envoi.envoyes_max} alerte />
+              <div className="flex flex-col gap-1">
+                <span className="text-muted">Envoyés sur 24 h</span>
+                <b>{s.envoyes_aujourdhui}</b>
               </div>
               <div className="flex flex-col gap-1.5">
                 <span className="flex flex-wrap items-baseline justify-between gap-x-2 text-muted">
@@ -734,8 +713,8 @@ export default function WhatsApp() {
               <div className="flex flex-col gap-1">
                 <span className="text-muted">En file d’envoi</span>
                 <b>
-                  {s.en_file} message{s.en_file > 1 ? 's' : ''} · {s.envoi.par_heure_max} par heure
-                  au plus
+                  {s.en_file} message{s.en_file > 1 ? 's' : ''} · {s.envoi.par_heure_max} nouveaux
+                  clients par heure au plus
                 </b>
               </div>
             </div>
@@ -800,7 +779,7 @@ export default function WhatsApp() {
             ],
             [
               'Chauffe progressive',
-              'Aucun nouveau client les 3 premiers jours, puis 5, 15, 30, 50 et 80 par jour au plus, 300 messages par jour au maximum. Un palier par jour au plus.',
+              'Rien d’automatique les premières 24 h : tu réponds à la main. Ensuite 5, 10, 20, 30, 40, 60 puis 80 nouveaux clients par jour au plus, selon l’âge du numéro. Les réponses aux clients qui écrivent n’ont pas de limite. Un palier par jour au plus.',
             ],
             [
               'Uniquement des clients qui ont commandé',

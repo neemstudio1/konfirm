@@ -5,10 +5,14 @@
   file d'envoi vidée, relances annulées, puis un seul message d'excuse (règle 44). « Je n'ai pas
   commandé » : plus aucun message, commande annulée avec le motif « n'a pas commandé » (règle 45).
   Si un humain a repris la conversation, c'est à lui de répondre : alerte « humain requis ».
-- Après chacun de nos messages sur une commande : si le client n'a encore jamais répondu, une
-  seule relance 4 h après au moins (règle 39) ; s'il a déjà répondu puis s'est tu, un seul rappel
-  2 h après (règle 41). Ensuite, un humain prend le relais (alerte), plus de WhatsApp (règle 40).
-- Report au jour demandé par le client : `planifier_report` (l'agent l'appellera, M5).
+- Après chacun de nos messages sur une commande (règles du 1er janv. 2027) :
+  - le client n'a jamais répondu pour cette commande : aucune relance (39) ; 4 h après, la
+    commande passe « À traiter » et une personne l'appelle (40) ;
+  - il a répondu puis s'est tu : une relance 2 h après son dernier message, de 8 h à 21 h chez
+    lui, sinon le lendemain dès 8 h (41b) ; 2 relances au plus par commande (41c) ;
+  - après une relance sans réponse : 4 h après, « À traiter » et appel, plus de WhatsApp (41f).
+- Rappel au jour demandé par le client : `planifier_report` (41g, l'agent l'appellera, M5) ; ce
+  n'est pas une relance.
 Toutes les relances passent par la file anti-blocage (J09) : rien ne part ici directement.
 """
 
@@ -45,9 +49,12 @@ STATUTS_EN_COURS = (
     "envoyee",
     "en_livraison",
 )
-USAGE_DU_TYPE = {"rappel_2h": "rappel", "relance_4h": "relance", "report": "report"}
-# Nos messages qui n'appellent pas de relance derrière eux.
-SANS_SUIVI = frozenset({"excuse", "cloture", "rappel", "relance", "report", "humain"})
+# Une relance ne part que pour une commande encore à confirmer (41a : ni confirmée, ni annulée ;
+# « À traiter », liste d'attente et report ont leur propre suite : choix Konfirm).
+STATUTS_RELANCE = envoi.STATUTS_A_CONFIRMER
+USAGE_DU_TYPE = {"relance": "relance", "report": "report"}
+# Nos messages qui n'appellent ni relance ni passage à un humain derrière eux.
+SANS_SUIVI = frozenset({"excuse", "cloture", "humain"})
 # Annulations en série : 5 commandes annulées en 1 h dans l'organisation (choix Konfirm).
 SEUIL_ANNULATIONS = 5
 FENETRE_ANNULATIONS = timedelta(hours=1)
@@ -224,18 +231,39 @@ async def traiter_message_client(
     return "message"
 
 
-# --- Après chacun de nos messages : rappel ou relance -----------------------------------------
+# --- Après chacun de nos messages : relance ou passage à un humain ------------------------------
+
+
+async def _armer(cx: Connexion, commande_id: Any, type_: str, prevue: datetime) -> None:
+    """Une seule échéance en attente par (commande, type) : réarmée tant qu'elle n'est pas
+    passée ; une fois faite ou annulée, la suivante prend une nouvelle étape (jamais deux fois)."""
+    attente = await (
+        await cx.execute(
+            "select id from relances_planifiees where commande_id = %s and type = %s"
+            " and envoyee_le is null and annulee_le is null",
+            (commande_id, type_),
+        )
+    ).fetchone()
+    if attente is not None:
+        await cx.execute(
+            "update relances_planifiees set prevue_a = %s where id = %s", (prevue, attente["id"])
+        )
+        return
+    await cx.execute(
+        "insert into relances_planifiees (commande_id, type, etape, prevue_a)"
+        " select %s, %s, coalesce(max(etape), 0) + 1, %s from relances_planifiees"
+        " where commande_id = %s and type = %s",
+        (commande_id, type_, prevue, commande_id, type_),
+    )
 
 
 async def planifier_suivi(cx: Connexion, message_id: Any, maintenant: datetime) -> str | None:
-    """Prévoit le rappel (2 h) ou la relance (4 h) d'une commande, ou passe la main à un humain
-    après un rappel ou une relance restés sans réponse (règles 39 à 41)."""
+    """Prévoit la relance (2 h après le dernier message du client) ou le passage « À traiter »
+    (4 h sans réponse) d'une commande, après l'un de nos messages (règles 39 à 41g)."""
     ligne = await (
         await cx.execute(
             "select m.auteur::text, m.cle_idempotence, c.id as conversation_id, c.client_id,"
-            " c.commande_id, b.organisation_id,"
-            " exists (select 1 from messages r where r.conversation_id = c.id"
-            "   and r.auteur = 'client') as client_a_ecrit"
+            " c.commande_id, b.organisation_id"
             " from messages m join conversations c on c.id = m.conversation_id"
             " join numeros_whatsapp n on n.id = c.numero_id"
             " join boutiques b on b.id = n.boutique_id where m.id = %s",
@@ -245,32 +273,35 @@ async def planifier_suivi(cx: Connexion, message_id: Any, maintenant: datetime) 
     if ligne is None or ligne["auteur"] not in ("agent", "systeme"):
         return None
     usage, commande = envoi.lire_cle(ligne["cle_idempotence"])
-    if usage in ("rappel", "relance"):
-        # Règles 40 et 41 : après le rappel ou la relance, plus de WhatsApp automatique ; si le
-        # client ne répond pas, un humain prend le relais (appel, SMS).
-        await alertes.lever(
-            cx, ligne["organisation_id"], "humain_requis", "conversation",
-            ligne["conversation_id"], {"raison": usage},
-        )  # fmt: skip
-        return "humain"
     commande_id = commande or ligne["commande_id"]
     if usage in SANS_SUIVI or commande_id is None:
         return None
-    if ligne["client_a_ecrit"]:  # il a répondu puis s'est tu : rappel (41)
-        type_, apres = "rappel_2h", R.RAPPEL_APRES
-    else:  # jamais répondu : relance (39)
-        type_, apres = "relance_4h", R.RELANCE_APRES
+    # 41a : son dernier message pour cette commande (depuis qu'elle est reçue).
+    infos = await (
+        await cx.execute(
+            "select (select max(r.cree_le) from messages r where r.conversation_id = %s"
+            "   and r.auteur = 'client' and r.cree_le >= o.recue_le) as dernier_client,"
+            " (select count(*) from relances_planifiees p where p.commande_id = o.id"
+            "   and p.type = 'relance' and p.envoyee_le is not null) as relances"
+            " from commandes o where o.id = %s",
+            (ligne["conversation_id"], commande_id),
+        )
+    ).fetchone()
+    if infos is None:
+        return None
+    dernier_client = infos["dernier_client"]
+    if (
+        usage in ("relance", "report")  # 41f (et le rappel demandé, resté sans réponse)
+        or dernier_client is None  # 40 : jamais répondu, aucune relance (39)
+        or infos["relances"] >= R.RELANCES_PAR_COMMANDE  # 41c : plus de relance possible
+    ):
+        await _armer(cx, commande_id, "humain_4h", maintenant + R.HUMAIN_APRES)
+        return "humain_4h"
+    # 41b : 2 h après son dernier message, de 8 h à 21 h chez lui, sinon le lendemain dès 8 h.
     fuseau = await fuseau_du_client(cx, ligne["client_id"])
-    prevue = dans_la_plage(maintenant + apres, fuseau)
-    # Réarmée tant qu'elle n'est pas partie ; une fois envoyée, plus jamais (unique).
-    await cx.execute(
-        "insert into relances_planifiees (commande_id, type, etape, prevue_a)"
-        " values (%s, %s, 1, %s) on conflict (commande_id, type, etape) do update"
-        " set prevue_a = excluded.prevue_a, annulee_le = null"
-        " where relances_planifiees.envoyee_le is null",
-        (commande_id, type_, prevue),
-    )
-    return type_
+    prevue = dans_la_plage(max(dernier_client + R.RELANCE_APRES, maintenant), fuseau)
+    await _armer(cx, commande_id, "relance", prevue)
+    return "relance"
 
 
 async def planifier_report(
@@ -304,8 +335,9 @@ async def planifier_report(
 async def relancer_dues(
     cx: Connexion, maintenant: datetime, alea: Alea | None = None
 ) -> dict[str, int]:
-    """Met en file les relances dues (rappel, relance, report), chacune une seule fois."""
-    bilan = {"envoyees": 0, "annulees": 0}
+    """Met en file les relances et rappels dus, chacun une seule fois ; passe « À traiter » les
+    commandes restées 4 h sans réponse (règles 40 et 41f)."""
+    bilan = {"envoyees": 0, "annulees": 0, "a_traiter": 0}
     async with cx.transaction():
         dues = await (
             await cx.execute(
@@ -328,11 +360,23 @@ async def relancer_dues(
                     (r["client_id"], r["boutique_id"]),
                 )
             ).fetchone()
-            usage = USAGE_DU_TYPE[r["type"]]
+            reprise = bool(conversation and conversation["reprise_en_main"])
+            if r["type"] == "humain_4h":
+                fait = not reprise and await envoi.a_traiter(
+                    cx, r["organisation_id"], r["commande_id"],
+                    conversation["id"] if conversation else None, "sans_reponse_4h",
+                )  # fmt: skip
+                await cx.execute(
+                    "update relances_planifiees set envoyee_le = case when %s then %s end,"
+                    " annulee_le = case when %s then null else %s end where id = %s",
+                    (fait, maintenant, fait, maintenant, r["id"]),
+                )
+                bilan["a_traiter" if fait else "annulees"] += 1
+                continue
+            usage = USAGE_DU_TYPE.get(r["type"])
+            statuts = STATUTS_RELANCE if usage == "relance" else STATUTS_EN_COURS
             programme = None
-            if r["statut"] in STATUTS_EN_COURS and not (
-                conversation and conversation["reprise_en_main"]
-            ):
+            if usage is not None and r["statut"] in statuts and not reprise:
                 texte = await choisir_texte(
                     cx, r["organisation_id"], usage, r["client_id"], r["commande_id"], maintenant
                 )

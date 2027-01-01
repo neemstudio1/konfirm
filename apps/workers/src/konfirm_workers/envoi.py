@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import psycopg
 from konfirm_api import alertes
 from konfirm_api.etat_numeros import etat_numero
+from konfirm_db.commandes import changer_statut
 from konfirm_integrations.telephone import masquer
 from konfirm_integrations.whatsapp import Limites
 from konfirm_integrations.whatsapp import reglages as R
@@ -135,7 +136,7 @@ async def _numero(cx: Connexion, numero_id: Any) -> dict[str, Any] | None:
     return await (
         await cx.execute(
             "select n.id, n.boutique_id, n.numero, n.statut, n.session_waha, n.chauffe_depuis,"
-            " n.palier, n.palier_le, n.connecte_le, n.plafond_jour, n.delai_min_s, n.delai_max_s,"
+            " n.palier, n.palier_le, n.connecte_le, n.delai_min_s, n.delai_max_s,"
             " n.montee_en_charge_jour, b.organisation_id, b.domaine_shopify"
             " from numeros_whatsapp n join boutiques b on b.id = n.boutique_id where n.id = %s",
             (numero_id,),
@@ -194,15 +195,26 @@ def _adresse(client: dict[str, Any]) -> str:
     return f"{str(client['telephone']).lstrip('+')}@c.us"
 
 
-def _demande(historique: list[MessageConv], fuseau: ZoneInfo, maintenant: datetime) -> Demande:
+def _demande(
+    historique: list[MessageConv],
+    fuseau: ZoneInfo,
+    maintenant: datetime,
+    *,
+    auteur: str = "agent",
+    usage: str | None = None,
+) -> Demande:
     client = [m.le for m in historique if m.auteur == "client"]
     nous = [m.le for m in historique if m.auteur != "client"]
     dernier_client = max(client) if client else None
     repond = dernier_client is not None and (not nous or dernier_client > max(nous))
     return Demande(
         fuseau=fuseau,
-        nouvelle=not historique,  # on ouvre la conversation (règle 7 : sinon, pas « nouvelle »)
+        # Le robot écrit à un inconnu (règle 7 : s'il a écrit en premier, il ne l'est pas). Les
+        # quotas d'inconnus sont ceux du robot : le commerçant qui écrit lui-même n'y entre pas.
+        nouvelle=not client and auteur != "humain",
         inconnu=not client,
+        automatique=auteur != "humain",
+        relance=usage == "relance",
         message_client_le=dernier_client if repond else None,
         client_ecrit_le=dernier_client,
         affilee=est_affilee(historique, maintenant),
@@ -230,6 +242,30 @@ async def alerter(
     """Une alerte dans la cloche (J10), sur ce numéro. Une seule ouverte à la fois par type."""
     if await alertes.lever(cx, n["organisation_id"], action, "numero_whatsapp", n["id"], details):
         journal.warning("alerte %s pour le numéro %s", action, masquer(n["numero"]))
+
+
+# Une commande encore à confirmer : elle peut passer « À traiter » (règles 9, 40 et 41f).
+STATUTS_A_CONFIRMER = ("nouvelle", "contactee", "discussion")
+
+
+async def a_traiter(
+    cx: Connexion, organisation_id: Any, commande_id: Any, conversation_id: Any, raison: str
+) -> bool:
+    """Règles 9, 40 et 41f : plus de WhatsApp automatique ; la commande passe « À traiter » et
+    une personne appelle le client (alerte dans la cloche). Seulement avant la confirmation."""
+    ligne = await (
+        await cx.execute("select statut::text from commandes where id = %s", (commande_id,))
+    ).fetchone()
+    if ligne is None or ligne["statut"] not in STATUTS_A_CONFIRMER:
+        return False
+    motif = None if raison == "regle_9" else "pas_reponse"
+    async with cx.transaction():
+        await changer_statut(cx, [commande_id], "a_traiter", motif, "agent")
+    await alertes.lever(
+        cx, organisation_id, "humain_requis", "conversation" if conversation_id else "commande",
+        conversation_id or commande_id, {"raison": raison},
+    )  # fmt: skip
+    return True
 
 
 async def restreindre(
@@ -430,17 +466,24 @@ async def programmer(
             # règle 29 : pour les messages automatiques (un humain peut écrire « Merci »)
             envoyes_24h=[] if humain else await textes_24h(cx, n["organisation_id"], maintenant),
         )
+        if refus == "regle_9" and commande_id is not None:
+            await a_traiter(cx, n["organisation_id"], commande_id, conversation_id, "regle_9")
         if refus or problemes:
             return Programme(None, None, refus or problemes[0])
         etat = await etat_numero(cx, n, maintenant)
-        demande = _demande(historique, _fuseau(client["fuseau"]), maintenant)
+        demande = _demande(
+            historique, _fuseau(client["fuseau"]), maintenant, auteur=auteur, usage=usage
+        )
         # Jamais avant un message de la même conversation encore en file : l'ordre est gardé.
+        # Un humain n'attend que les autres messages humains : un message du robot bloqué par
+        # une règle (J0, quota…) ne retient pas sa réponse.
         avant = (
             await (
                 await cx.execute(
                     "select max(f.envoyer_apres) as a from file_envoi f"
-                    " join messages m on m.id = f.message_id where m.conversation_id = %s",
-                    (conversation_id,),
+                    " join messages m on m.id = f.message_id where m.conversation_id = %s"
+                    " and (not %s or m.auteur = 'humain')",
+                    (conversation_id, humain),
                 )
             ).fetchone()
             if conversation_id
@@ -580,7 +623,15 @@ async def envoyer_suivant(
         return Resultat("rien")
     client = await _client(cx, message["client_id"], n["organisation_id"])
     historique = await _historique(cx, message["conversation_id"], sauf_message=message["id"])
-    demande = _demande(historique, _fuseau(client["fuseau"]), maintenant)
+    usage, commande = lire_cle(message["cle_idempotence"])
+    humain = message["auteur"] == "humain"
+    demande = _demande(
+        historique,
+        _fuseau(client["fuseau"]),
+        maintenant,
+        auteur=message["auteur"],
+        usage=usage,
+    )
     etat = await etat_numero(cx, n, maintenant, sauf_message=message["id"])
 
     # Toujours permis maintenant ? (bas des fourchettes : pas de nouveau tirage)
@@ -592,12 +643,25 @@ async def envoyer_suivant(
         nouveau = prochain_creneau(etat, demande, maintenant, alea)
         await _reporter(cx, f, nouveau.a or creneau.a, nouveau.motif)
         return Resultat("replanifie", await _prochain(cx, numero_id))
-    usage, commande = lire_cle(message["cle_idempotence"])
-    humain = message["auteur"] == "humain"
+    commande_id = commande or message["commande_id"]
     if humain:  # un humain n'a pas les limites du robot ; le STOP vaut pour tous (44)
         refus = "regle_44" if client["stop"] else None
     else:
-        refus = garde_suivi(historique, usage or "", commande, None, client["stop"], maintenant)
+        recue = (
+            await (
+                await cx.execute("select recue_le from commandes where id = %s", (commande_id,))
+            ).fetchone()
+            if commande_id
+            else None
+        )
+        refus = garde_suivi(
+            historique,
+            usage or "",
+            str(commande_id) if commande_id else None,
+            recue["recue_le"] if recue else None,
+            client["stop"],
+            maintenant,
+        )
     texte = str(message["contenu"] or "")
     problemes = verifier_texte(
         texte,
@@ -609,7 +673,6 @@ async def envoyer_suivant(
     )
     if refus is None and message["reprise_en_main"] and not humain and usage != "excuse":
         refus = "reprise_en_main"  # un humain a repris la conversation : l'agent se tait
-    commande_id = commande or message["commande_id"]
     if (
         refus is None
         and not humain

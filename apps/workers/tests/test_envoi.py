@@ -83,7 +83,7 @@ class Env:
                 " values (%s, 'Crème', 3, 2000) returning id",
                 self.boutique,
             )
-        self.numero, self.session = self.ajouter_numero("+2250700000099", age_jours=90, palier=5)
+        self.numero, self.session = self.ajouter_numero("+2250700000099", age_jours=90, palier=7)
 
     @staticmethod
     def un(cx: Any, requete: str, *params: Any) -> Any:
@@ -232,15 +232,24 @@ def test_programmer_range_le_message_une_seule_fois(env: Env) -> None:
     assert len(env.lignes("select id from file_envoi")) == 1
 
 
-def test_nouveau_numero_aucun_nouveau_client_avant_j3(env: Env) -> None:
+def test_nouveau_numero_rien_d_automatique_pendant_j0(env: Env) -> None:
     env.executer("update numeros_whatsapp set statut = 'deconnecte' where id = %s", env.numero)
     neuf, _ = env.ajouter_numero("+2250700000088", age_jours=0, palier=0)
     client, commande = env.client(1)
     p = env.programmer(client, commande, TEXTE)
     assert p.envoyer_apres is not None
-    assert p.envoyer_apres >= T0 + timedelta(days=4)  # rien les 3 premiers jours (règle 1)
-    conv = env.lignes("select numero_id from conversations")
-    assert conv == [{"numero_id": neuf}]
+    assert p.envoyer_apres >= T0 + timedelta(days=1)  # J0 : aucun envoi automatique
+    conv = env.lignes("select id, numero_id from conversations")
+    assert [c["numero_id"] for c in conv] == [neuf]
+    # le commerçant, lui, répond à la main dès J0
+    humain = env.avec_cx(
+        lambda cx: envoi.programmer(
+            cx, boutique_id=env.boutique, client_id=client, conversation_id=conv[0]["id"],
+            usage="humain", texte="Bonjour, c'est Awa.", reference="h", auteur="humain",
+            maintenant=T0,
+        )
+    )  # fmt: skip
+    assert humain.envoyer_apres is not None and humain.envoyer_apres < T0 + timedelta(hours=1)
 
 
 def test_vingt_messages_espaces_de_8_h_a_21_h_sans_texte_identique(env: Env) -> None:
@@ -490,7 +499,7 @@ def _stops(env: Env, combien: int, quand: datetime) -> None:
 
 
 def test_surveillance_arreter_repos_reprise_et_bascule(env: Env) -> None:
-    autre, _ = env.ajouter_numero("+2250700000066", age_jours=90, palier=5)
+    autre, _ = env.ajouter_numero("+2250700000066", age_jours=90, palier=7)
     client, commande = env.client(1)
     p = env.programmer(client, commande, TEXTE)
     assert p.message_id is not None
