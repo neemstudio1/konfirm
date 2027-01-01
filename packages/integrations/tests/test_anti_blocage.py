@@ -180,11 +180,9 @@ def test_regle_2_reponses_sans_limite_delais_doubles_apres_un_seuil() -> None:
     cent = [Envoi(T0 - timedelta(minutes=5 * i)) for i in range(200)]
     assert doublement(Numero(T0 - timedelta(days=21), 5, envois=cent), T0)
     assert not doublement(Numero(T0 - timedelta(days=22), 5, envois=cent), T0)
-    # seul le plafond saisi à l'écran peut limiter le nombre de messages du robot
-    assert quotas(ancien(plafond_jour=100), T0).messages_jour == 100
-    plafonne = ancien(plafond_jour=10, envois=cinquante[:10])
-    bloque = prochain_creneau(plafonne, Demande(ABIDJAN), T0, AleaMin())
-    assert bloque.motif == "plafond_numero"
+    # aucune limite : 500 messages en 24 h sur un vieux numéro, la réponse part quand même
+    beaucoup = ancien(envois=[Envoi(T0 - s(150 * i)) for i in range(1, 501)])
+    assert prochain_creneau(beaucoup, Demande(ABIDJAN), T0, AleaMin()).a == T0
 
 
 def test_regle_3_inconnus_par_heure_les_reponses_ne_comptent_pas() -> None:
@@ -198,21 +196,28 @@ def test_regle_3_inconnus_par_heure_les_reponses_ne_comptent_pas() -> None:
     assert prochain_creneau(n, Demande(ABIDJAN), T0, AleaMin()).a == T0
 
 
-def test_regle_4_bascule_a_100_pourcent_et_regle_10_meme_numero() -> None:
-    plein = ancien(envois=[Envoi(T0 - timedelta(hours=1), nouvelle=True)] * 80)  # 80 / 80
-    presque = ancien(envois=[Envoi(T0 - timedelta(hours=1), nouvelle=True)] * 79)
-    libre = ancien(envois=[Envoi(T0 - timedelta(hours=1), nouvelle=True)] * 10)
-    candidats = [Candidat("plein", plein, True), Candidat("libre", libre, True)]
-    assert choisir_numero(candidats, None, T0) == "libre"
-    # à 79 / 80 (plus de 80 %), le numéro reste utilisable
-    assert choisir_numero([Candidat("presque", presque, True)], None, T0) == "presque"
-    # un client déjà en conversation reste sur son numéro, même chargé
+def test_regle_4_remplir_un_numero_avant_le_suivant_et_regle_10_meme_numero() -> None:
+    def avec(n: int) -> Numero:
+        return ancien(envois=[Envoi(T0 - timedelta(hours=1), nouvelle=True)] * n)
+
+    vide, entame, plein = avec(0), avec(30), avec(80)  # 80 inconnus par jour au dernier palier
+    # on continue de remplir le numéro déjà entamé, jusqu'à 100 %…
+    candidats = [Candidat("vide", vide, True), Candidat("entame", entame, True)]
+    assert choisir_numero(candidats, None, T0) == "entame"
+    assert choisir_numero([Candidat("presque", avec(79), True), *candidats], None, T0) == "presque"
+    # … puis on passe au suivant ; à égalité, le premier de la liste
+    assert choisir_numero([Candidat("plein", plein, True), *candidats], None, T0) == "entame"
+    assert choisir_numero([Candidat("a", vide, True), Candidat("b", vide, True)], None, T0) == "a"
+    # tous pleins : le moins chargé, le message attendra son quota
+    deux_pleins = [Candidat("p1", plein, True), Candidat("p2", avec(85), True)]
+    assert choisir_numero(deux_pleins, None, T0) == "p1"
+    # un client déjà en conversation reste sur son numéro, même plein
     assert choisir_numero(candidats, "plein", T0) == "plein"
     # aucun numéro connecté : la commande attend
-    assert choisir_numero([Candidat("x", libre, False)], None, T0) is None
+    assert choisir_numero([Candidat("x", vide, False)], None, T0) is None
     # un numéro qui n'a plus le droit d'écrire à de nouveaux clients n'est pas choisi
     bloque = ancien(restrictions=[Restriction("sans_nouveaux", "erreur_463", T0, None)])
-    deux = [Candidat("b", bloque, True), Candidat("l", libre, True)]
+    deux = [Candidat("b", bloque, True), Candidat("l", vide, True)]
     assert choisir_numero(deux, None, T0) == "l"
 
 

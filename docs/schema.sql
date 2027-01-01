@@ -409,7 +409,7 @@ create table numeros_whatsapp (                          -- J08 : un numéro app
   numero text not null,                                    -- E.164
   mode mode_whatsapp not null default 'qr',
   statut text not null default 'en_attente',               -- connecte | deconnecte | en_attente | pause
-  plafond_jour int not null default 300,                   -- PDF anti-blocage, règle 2 (maximum)
+  plafond_jour int not null default 300,                   -- inutilisée depuis le 1er janv. 2027 (règle 2 : aucune limite)
   delai_min_s int not null default 45, delai_max_s int not null default 120,  -- règle 11
   montee_en_charge_jour int not null default 1,            -- règle 5 : un palier par jour
   sante smallint not null default 100,

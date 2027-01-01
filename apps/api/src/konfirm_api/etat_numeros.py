@@ -44,7 +44,6 @@ async def etat_numero(
         chauffe_depuis=n["chauffe_depuis"],
         palier=n["palier"],
         connecte_le=n["connecte_le"],
-        plafond_jour=n["plafond_jour"],
         delai_min_s=n["delai_min_s"],
         delai_max_s=n["delai_max_s"],
         restrictions=[Restriction(**r) for r in restrictions],

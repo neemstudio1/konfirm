@@ -149,7 +149,6 @@ def _sante_envoi(n: dict[str, Any], etat: Numero, maintenant: datetime) -> dict[
         "prochain_palier_le": prochain,
         "nouveaux_24h": nouvelles_24h(etat, maintenant),
         "nouveaux_max": q.nouvelles_jour,
-        "envoyes_max": q.messages_jour,  # plafond saisi : les réponses n'ont pas de limite (2)
         "par_heure_max": q.nouvelles_heure,  # nouveaux clients par heure (3)
         "restriction": restriction,
     }
@@ -161,7 +160,7 @@ async def numeros(membre: Voir, cx: BdD) -> dict[str, Any]:
     liste = await (
         await cx.execute(
             "select n.id, n.boutique_id, b.nom as boutique, n.libelle, n.numero, n.mode::text,"
-            " n.statut, n.plafond_jour, n.delai_min_s, n.delai_max_s, n.sante, n.connecte_le,"
+            " n.statut, n.delai_min_s, n.delai_max_s, n.sante, n.connecte_le,"
             " n.chauffe_depuis, n.palier, n.palier_le,"
             " (select count(*) from messages m join conversations c on c.id = m.conversation_id"
             "   where c.numero_id = n.id and m.auteur <> 'client'"
@@ -365,7 +364,6 @@ async def lever(numero_id: UUID, restriction_id: UUID, membre: Gerer, cx: BdD) -
 
 class Reglages(BaseModel):
     libelle: str | None = Field(default=None, min_length=1, max_length=80)
-    plafond_jour: int | None = Field(default=None, ge=1, le=1000)
     delai_min_s: int | None = Field(default=None, ge=5, le=3600)
     delai_max_s: int | None = Field(default=None, ge=5, le=3600)
     pause: bool | None = None

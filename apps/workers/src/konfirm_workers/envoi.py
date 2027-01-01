@@ -136,7 +136,7 @@ async def _numero(cx: Connexion, numero_id: Any) -> dict[str, Any] | None:
     return await (
         await cx.execute(
             "select n.id, n.boutique_id, n.numero, n.statut, n.session_waha, n.chauffe_depuis,"
-            " n.palier, n.palier_le, n.connecte_le, n.plafond_jour, n.delai_min_s, n.delai_max_s,"
+            " n.palier, n.palier_le, n.connecte_le, n.delai_min_s, n.delai_max_s,"
             " n.montee_en_charge_jour, b.organisation_id, b.domaine_shopify"
             " from numeros_whatsapp n join boutiques b on b.id = n.boutique_id where n.id = %s",
             (numero_id,),

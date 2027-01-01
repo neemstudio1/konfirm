@@ -5,8 +5,9 @@ modifiées par rapport au 13 déc. 2026). Chaque valeur porte le numéro de sa r
 sont toujours tirés au hasard dans la fourchette, jamais fixes.
 Une valeur que le PDF ne chiffre pas exactement est marquée « choix Konfirm ».
 
-Les réglages d'un numéro saisis à l'écran (plafond, délais) ne peuvent que rendre plus prudent :
-on prend toujours le plus strict des deux.
+Les délais d'un numéro saisis à l'écran ne peuvent que rendre plus prudent : on prend toujours le
+plus strict des deux. Il n'y a pas de limite de messages par jour : tant que le client répond,
+on lui répond (règle 2).
 
 Un inconnu est un client qui n'a jamais écrit au numéro : dès qu'il écrit, il ne l'est plus.
 """
@@ -28,7 +29,7 @@ INCONNUS_HEURE = (0, 2, 3, 5, 6, 8, 12, 15)  # règle 3 : les réponses ne compt
 DOUBLEMENT_APRES = ((1, 50), (4, 100), (8, 200))
 DOUBLEMENT_JUSQU_AU_JOUR = 21
 FACTEUR_DOUBLEMENT = 2
-REMPLISSAGE_AVANT_BASCULE = 1.0  # règle 4 : 100 % du quota d'inconnus, puis un autre numéro
+REMPLISSAGE_AVANT_BASCULE = 1.0  # règle 4 : un numéro rempli à 100 % avant le suivant
 PALIERS_PAR_JOUR_MAX = 1  # règle 5
 RECUS_POUR_100_ENVOYES_MIN = 50  # règle 6 : en dessous, pas de montée de palier
 

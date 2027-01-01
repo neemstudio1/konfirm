@@ -74,7 +74,6 @@ class Numero:
     chauffe_depuis: datetime | None
     palier: int = 0
     connecte_le: datetime | None = None
-    plafond_jour: int = 300
     delai_min_s: int = 45
     delai_max_s: int = 120
     restrictions: Sequence[Restriction] = ()
@@ -84,8 +83,7 @@ class Numero:
 @dataclass(frozen=True)
 class Quotas:
     nouvelles_jour: int  # inconnus contactés sur 24 h (règle 1)
-    nouvelles_heure: int  # inconnus contactés sur 1 h (règle 3)
-    messages_jour: int  # plafond saisi à l'écran : les réponses n'ont pas de limite (règle 2)
+    nouvelles_heure: int  # inconnus contactés sur 1 h (règle 3) ; les réponses : aucune limite (2)
 
 
 @dataclass(frozen=True)
@@ -176,7 +174,6 @@ def quotas(n: Numero, t: datetime, maintenant: datetime | None = None) -> Quotas
     return Quotas(
         nouvelles_jour=jour,
         nouvelles_heure=max(1, math.floor(R.INCONNUS_HEURE[p] * f)) if jour else 0,
-        messages_jour=n.plafond_jour,
     )
 
 
@@ -205,15 +202,19 @@ def charge(n: Numero, t: datetime) -> float:
 
 
 def choisir_numero(candidats: Sequence[Candidat], deja: str | None, t: datetime) -> str | None:
-    """Le numéro d'un client : toujours le même (10) ; sinon le moins chargé parmi ceux dont le
-    quota d'inconnus n'est pas plein (4). None : aucun numéro utilisable, la commande attend."""
+    """Le numéro d'un client : toujours le même (10). Sinon, on remplit un numéro avant de passer
+    au suivant (4) : le plus chargé de ceux dont le quota d'inconnus n'est pas plein, le premier
+    de la liste à égalité. Tous pleins : le moins chargé (le message attend son quota). None :
+    aucun numéro utilisable, la commande attend."""
     if deja is not None:
         return deja
     utilisables = [c for c in candidats if c.connecte and not bloque_nouveaux(c.numero, t)]
     if not utilisables:
         return None
-    sous_le_seuil = [c for c in utilisables if charge(c.numero, t) < R.REMPLISSAGE_AVANT_BASCULE]
-    return min(sous_le_seuil or utilisables, key=lambda c: charge(c.numero, t)).id
+    pas_pleins = [c for c in utilisables if charge(c.numero, t) < R.REMPLISSAGE_AVANT_BASCULE]
+    if pas_pleins:
+        return max(pas_pleins, key=lambda c: charge(c.numero, t)).id
+    return min(utilisables, key=lambda c: charge(c.numero, t)).id
 
 
 # --- Heure d'envoi (règles 1-3, 8, 11-20, 22, 27) ---------------------------------------------
@@ -356,11 +357,6 @@ def prochain_creneau(n: Numero, d: Demande, maintenant: datetime, alea: Alea) ->
             fenetre_jour = [x for x in nouvelles if t - timedelta(hours=24) < x <= t]
             if duree_envoi([*fenetre_jour, t]) > R.DUREE_ENVOI_INCONNUS_JOUR:
                 t, motif = min(fenetre_jour) + timedelta(hours=24, microseconds=1), "regle_17"
-        # Le plafond saisi à l'écran, s'il est plus prudent, vaut pour tous les messages du robot.
-        if d.automatique:
-            limite = _apres_quota(toutes, q.messages_jour, timedelta(hours=24), t)
-            if limite > t:
-                t, motif = limite, "plafond_numero"
         # De 8 h à 21 h, heure du client, pour les premiers messages et les relances (16). Une
         # réponse dans l'heure au message du client n'en est pas une : elle part sans attendre.
         dans_l_echange = (
