@@ -49,9 +49,10 @@ from konfirm_integrations.whatsapp.evenements import (
     telephone_de,
 )
 from konfirm_integrations.whatsapp.waha import EchecWaha, Fichier, Waha
-from psycopg.rows import DictRow, dict_row
+from psycopg.rows import DictRow
 
 from konfirm_workers import envoi, suivi
+from konfirm_workers.bd import connexion
 from konfirm_workers.suivi import STATUTS_EN_COURS
 
 journal = logging.getLogger("konfirm.whatsapp")
@@ -85,7 +86,7 @@ async def recevoir_depuis_file(
 ) -> Bilan:
     async with (
         httpx.AsyncClient() as http,
-        await psycopg.AsyncConnection.connect(url_bd, autocommit=True, row_factory=dict_row) as cx,
+        connexion(url_bd) as cx,
     ):
         waha = (
             Waha(http, config.waha_url, config.waha_api_key.get_secret_value())

@@ -396,9 +396,11 @@ def test_envoi_avec_attitude_humaine(env: Env) -> None:
     msg = env.lignes("select statut_envoi, envoye_le, ref_externe from messages")[0]
     assert msg["statut_envoi"] == "envoye" and msg["ref_externe"] == "true_2250701000001@c.us_1"
     assert env.lignes("select id from file_envoi") == []
-    # « en train d'écrire… » 2 à 12 s, arrêt 0,3 à 1 s avant l'envoi, hors ligne 10 à 60 s après
+    # « en train d'écrire… » 80 à 130 ms par caractère (3 à 45 s), arrêt 0,3 à 1 s avant l'envoi,
+    # hors ligne 10 à 60 s après
     parti = msg["envoye_le"]
-    assert timedelta(seconds=2.3) <= parti - p.envoyer_apres <= timedelta(seconds=13)
+    frappe_min = max(len(TEXTE) * 0.08, 3) + 0.3
+    assert timedelta(seconds=frappe_min) <= parti - p.envoyer_apres <= timedelta(seconds=46)
     assert r.prochain is not None
     assert timedelta(seconds=10) <= r.prochain - parti <= timedelta(seconds=60)
     # par étapes : la tâche revient à l'heure de chaque geste, sans jamais attendre plus de 2 s

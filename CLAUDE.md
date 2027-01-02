@@ -117,6 +117,7 @@ Ordre chronologique. Ces décisions sont **acquises** : ne les remets pas en cau
 | 27 déc. | **Pas de Wasender** : le QR code passe par **WAHA**, hébergé par nous dans Docker (moteur GOWS) | Le coût ne dépend plus du nombre de numéros connectés |
 | 31 déc. | Transcription des vocaux : **ElevenLabs** (Speech to Text, modèle Scribe) ; plafond de minutes par organisation et par jour ; secours possible par une API au format d'OpenAI (Groq…) | Clé ElevenLabs déjà disponible ; ElevenLabs est aussi prévu pour la voix des appels (phase 2) |
 | 1er janv. 2027 | Règles d'envoi WhatsApp révisées (17 sur 55) : J0 sans envoi automatique, 8 paliers, quotas sur les seuls inconnus (réponses sans limite), relance 2 h après le dernier message d'un client qui a déjà répondu, « À traiter » après 4 h sans réponse | Chauffer plus vite sans exposer le numéro ; valeurs dans `reglages.py` |
+| 2 janv. 2027 | « En train d'écrire… » au rythme d'un humain : 80 à 130 ms par caractère, 3 à 45 s, 1 à 3 pauses au-delà de 150 caractères, indicateur relancé toutes les 8 à 12 s (remplace les règles 23 et 24 du PDF) | Un long message tapé en quelques secondes trahit le robot |
 | En attente | Organisation agences / livreurs maison par pays | Idriss doit la préciser : **ne pas coder M7 avant** |
 
 ---

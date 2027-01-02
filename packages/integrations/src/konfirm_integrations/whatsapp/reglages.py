@@ -68,11 +68,15 @@ INACTIVITE_PALIER_INFERIEUR = timedelta(hours=72)  # règle 20
 
 VU_APRES_S = (2, 10)  # règle 21 : « vu » 2 à 10 s après le message du client
 REPONSE_APRES_S = (3, 15)  # règle 22 : réponse 3 à 15 s après le message du client
-FRAPPE_MS_PAR_CARACTERE = (30, 50)  # règle 23 : « en train d'écrire… », 30 à 50 ms par caractère…
-FRAPPE_S = (2, 12)  # … entre 2 et 12 s
-PAUSE_FRAPPE_S = (1, 3)  # règle 24 : pause de 1 à 3 s…
-PART_PAUSE_FRAPPE = (0.20, 0.30)  # … dans 20 à 30 % des messages longs
-MESSAGE_LONG = 150  # règle 24 : caractères à partir desquels un message est long (choix Konfirm)
+# Règles 23 et 24 : valeurs décidées le 2 janv. 2027 (elles remplacent celles du PDF, trop rapides :
+# 30 à 50 ms par caractère, 12 s au plus). La frappe suit vraiment la longueur du message.
+FRAPPE_MS_PAR_CARACTERE = (80, 130)  # règle 23 : 8 à 12 caractères par seconde, tirés par message…
+FRAPPE_S = (3, 45)  # … entre 3 et 45 s (pauses non comprises)
+MESSAGE_LONG = 150  # règle 24 : au-delà, la frappe s'arrête…
+PAUSES_FRAPPE = (1, 3)  # … 1 à 3 fois (fin de phrase ou virgule)…
+PAUSE_FRAPPE_S = (1, 3)  # … de 1 à 3 s
+# WhatsApp efface « en train d'écrire… » au bout d'une vingtaine de secondes : relancé à ce rythme.
+RELANCE_FRAPPE_S = (8, 12)
 ARRET_FRAPPE_S = (0.3, 1.0)  # règle 25
 HORS_LIGNE_APRES_S = (10, 60)  # règle 26 : en ligne seulement autour des envois
 MESSAGES_AFFILEE_INCONNU = 1  # règle 27 : premier message à un inconnu, un seul

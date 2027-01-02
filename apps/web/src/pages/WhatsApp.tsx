@@ -815,7 +815,7 @@ export default function WhatsApp() {
           {[
             [
               'Délais aléatoires et indicateur « en train d’écrire »',
-              '45 à 120 s entre deux nouveaux clients, 8 à 30 s dans une conversation, jamais moins de 5 s. L’agent « tape » avant chaque message, de 8 h à 21 h à l’heure du client.',
+              '45 à 120 s entre deux nouveaux clients, 8 à 30 s dans une conversation, jamais moins de 5 s. L’agent « tape » avant chaque message, au rythme d’un humain : plus le message est long, plus il tape longtemps, avec des pauses. Premiers messages de 8 h à 21 h à l’heure du client.',
             ],
             [
               'Chauffe progressive',

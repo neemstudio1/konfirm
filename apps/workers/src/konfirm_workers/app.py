@@ -7,7 +7,6 @@ from typing import Any
 
 import httpx
 import procrastinate
-import psycopg
 from konfirm_api import alertes
 from konfirm_api.config import lire_config
 from konfirm_api.file import (
@@ -25,9 +24,9 @@ from konfirm_api.surveillance import demarrer_sentry
 from konfirm_integrations.chiffrement import Coffre
 from konfirm_integrations.shopify.oauth import Appli
 from konfirm_integrations.whatsapp.waha import Waha
-from psycopg.rows import dict_row
 
 from konfirm_workers import envoi, historique, ingestion, suivi, whatsapp
+from konfirm_workers.bd import connexion
 from konfirm_workers.lancer import CONNEXIONS_FILE
 
 config = lire_config()
@@ -115,10 +114,6 @@ async def importer_historique(import_id: str) -> str:
 # ont une étape due ; toutes les 15 min, la surveillance (règles 46-55).
 
 
-async def _connexion() -> psycopg.AsyncConnection[Any]:
-    return await psycopg.AsyncConnection.connect(URL_BD, autocommit=True, row_factory=dict_row)
-
-
 async def _planifier(numero_id: str, a: datetime | None = None) -> None:
     # lock : jamais deux envois du même numéro en même temps ; queueing_lock : une seule tâche
     # en attente par numéro. Si elle existe déjà mais plus tard, on l'avance : une étape d'envoi
@@ -140,7 +135,7 @@ async def _planifier(numero_id: str, a: datetime | None = None) -> None:
 async def envoyer_whatsapp(numero_id: str) -> str:
     if config.waha_api_key is None:
         return "sans_waha"
-    async with httpx.AsyncClient() as http, await _connexion() as cx:
+    async with httpx.AsyncClient() as http, connexion(URL_BD) as cx:
         waha = Waha(http, config.waha_url, config.waha_api_key.get_secret_value())
         resultat = await envoi.envoyer_suivant(
             cx,
@@ -164,7 +159,7 @@ async def envoyer_whatsapp(numero_id: str) -> str:
 async def relancer_envois_whatsapp(timestamp: int) -> int:
     if not config.envoi_whatsapp_actif:
         return 0
-    async with await _connexion() as cx:
+    async with connexion(URL_BD) as cx:
         lignes = await (
             await cx.execute(
                 "select distinct c.numero_id from file_envoi f"
@@ -186,7 +181,7 @@ async def relancer_envois_whatsapp(timestamp: int) -> int:
     name="surveiller_numeros_whatsapp", queue=FILE_FOND, queueing_lock="surveiller_numeros_whatsapp"
 )
 async def surveiller_numeros_whatsapp(timestamp: int) -> dict[str, int]:
-    async with await _connexion() as cx:
+    async with connexion(URL_BD) as cx:
         bilan = await envoi.surveiller(cx, datetime.now(UTC))
         bilan["annulations_en_serie"] = await suivi.annulations_en_serie(cx, datetime.now(UTC))
         return bilan
@@ -202,7 +197,7 @@ async def surveiller_numeros_whatsapp(timestamp: int) -> dict[str, int]:
     name="relancer_suivis_whatsapp", queue=FILE_ENVOI, queueing_lock="relancer_suivis_whatsapp"
 )
 async def relancer_suivis_whatsapp(timestamp: int) -> dict[str, int]:
-    async with await _connexion() as cx:
+    async with connexion(URL_BD) as cx:
         return await suivi.relancer_dues(cx, datetime.now(UTC))
 
 
@@ -212,7 +207,7 @@ async def relancer_suivis_whatsapp(timestamp: int) -> dict[str, int]:
     retry=procrastinate.RetryStrategy(max_attempts=3),
 )
 async def repondre_humain(conversation_id: str, texte: str, reference: str) -> str:
-    async with await _connexion() as cx:
+    async with connexion(URL_BD) as cx:
         conversation = await (
             await cx.execute(
                 "select c.client_id, c.commande_id, c.numero_id, n.boutique_id,"

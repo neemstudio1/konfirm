@@ -30,7 +30,9 @@ from konfirm_integrations.shopify import historique
 from konfirm_integrations.shopify.admin import Ralenti
 from konfirm_integrations.shopify.jetons import BoutiqueAReconnecter, jeton_valide
 from konfirm_integrations.shopify.oauth import Appli, EchecShopify
-from psycopg.rows import DictRow, dict_row
+from psycopg.rows import DictRow
+
+from konfirm_workers.bd import connexion
 
 journal = logging.getLogger("konfirm.historique")
 
@@ -47,7 +49,7 @@ class ImportIntrouvable(Exception):
 
 async def importer_depuis_file(url_bd: str, appli: Appli, coffre: Coffre, import_id: str) -> str:
     async with (
-        await psycopg.AsyncConnection.connect(url_bd, row_factory=dict_row) as cx,
+        connexion(url_bd, autocommit=False) as cx,
         httpx.AsyncClient() as http,
     ):
         return await importer(cx, http, appli, coffre, UUID(import_id))
