@@ -6,6 +6,8 @@ Tout envoi passe par ici :
    un nouveau client reçoit un numéro choisi (règles 4 et 10), qu'il garde ensuite.
 2. `envoyer_suivant` envoie le message dû d'un numéro (un seul à la fois, règle 18) : revérifie
    les règles, joue « vu, en ligne, en train d'écrire… » (21-26), envoie, puis note l'heure.
+   Les gestes ont des heures fixes, gardées dans file_envoi.gestes : chaque passage joue ceux qui
+   sont dus, puis rend sa place jusqu'au suivant (jamais plus de 2 s d'attente sur place).
    Avant l'appel à WAHA, la ligne est marquée « envoi_commence » : si le worker tombe pendant
    l'envoi, le message est déclaré incertain et n'est jamais renvoyé (pas de doublon).
 3. `surveiller` calcule les indicateurs de chaque numéro (46-50), écrit les arrêts (52-55),
@@ -34,7 +36,7 @@ import psycopg
 from konfirm_api import alertes
 from konfirm_api.etat_numeros import etat_numero
 from konfirm_db.commandes import changer_statut
-from konfirm_integrations.telephone import masquer
+from konfirm_integrations.telephone import masquer, pour_whatsapp
 from konfirm_integrations.whatsapp import Limites
 from konfirm_integrations.whatsapp import reglages as R
 from konfirm_integrations.whatsapp.anti_blocage import (
@@ -59,6 +61,7 @@ from konfirm_integrations.whatsapp.anti_blocage import (
 )
 from konfirm_integrations.whatsapp.waha import EchecWaha
 from psycopg.rows import DictRow
+from psycopg.types.json import Jsonb
 
 journal = logging.getLogger("konfirm.envoi")
 
@@ -67,7 +70,8 @@ Dormir = Callable[[float], Awaitable[None]]
 
 FUSEAU_PAR_DEFAUT = "Africa/Abidjan"
 ENVOI_COMMENCE = "envoi_commence"
-VERROU = timedelta(minutes=10)
+# Une étape dure quelques secondes : au-delà de 2 min, le worker qui la tenait est tombé.
+VERROU = timedelta(minutes=2)
 ESSAIS_MAX = 5
 
 
@@ -136,7 +140,7 @@ async def _numero(cx: Connexion, numero_id: Any) -> dict[str, Any] | None:
     return await (
         await cx.execute(
             "select n.id, n.boutique_id, n.numero, n.statut, n.session_waha, n.chauffe_depuis,"
-            " n.palier, n.palier_le, n.connecte_le, n.delai_min_s, n.delai_max_s,"
+            " n.palier, n.palier_le, n.connecte_le, n.hors_ligne_a, n.delai_min_s, n.delai_max_s,"
             " n.montee_en_charge_jour, b.organisation_id, b.domaine_shopify"
             " from numeros_whatsapp n join boutiques b on b.id = n.boutique_id where n.id = %s",
             (numero_id,),
@@ -192,7 +196,7 @@ def _adresse(client: dict[str, Any]) -> str:
     """À qui écrire : le @lid si WhatsApp nous l'a donné, sinon le téléphone (…@c.us)."""
     if client["wa_lid"]:
         return str(client["wa_lid"])
-    return f"{str(client['telephone']).lstrip('+')}@c.us"
+    return f"{pour_whatsapp(str(client['telephone']))}@c.us"  # Bénin : l'ancien numéro
 
 
 def _demande(
@@ -534,18 +538,28 @@ async def programmer(
 
 @dataclass(frozen=True)
 class Resultat:
-    resultat: str  # envoye, rien, inactif, replanifie, bloque, refuse, incertain, arret, erreur
-    prochain: datetime | None = None  # heure du prochain message de ce numéro
+    # envoye, en_cours, rien, inactif, replanifie, bloque, refuse, incertain, arret, erreur
+    resultat: str
+    prochain: datetime | None = None  # heure de la prochaine étape de ce numéro
     message_id: Any = None  # le message envoyé (pour prévoir son rappel ou sa relance)
 
 
+# Un geste dû dans moins de 2 s est attendu sur place ; au-delà, la tâche rend sa place et revient
+# à l'heure du geste (« en train d'écrire… » 2 à 12 s, « hors ligne » 10 à 60 s après l'envoi).
+SUR_PLACE_S = 2.0
+# Un message est dû s'il l'est dans les 2 s : la file est relevée chaque seconde.
+TOLERANCE = timedelta(seconds=2)
+
+
 async def _prochain(cx: Connexion, numero_id: Any) -> datetime | None:
+    """L'heure de la prochaine étape du numéro : un message, un geste, ou « hors ligne »."""
     ligne = await (
         await cx.execute(
-            "select min(f.envoyer_apres) as a from file_envoi f"
-            " join messages m on m.id = f.message_id"
-            " join conversations c on c.id = m.conversation_id where c.numero_id = %s",
-            (numero_id,),
+            "select least((select min(f.envoyer_apres) from file_envoi f"
+            "   join messages m on m.id = f.message_id"
+            "   join conversations c on c.id = m.conversation_id where c.numero_id = %s),"
+            " (select hors_ligne_a from numeros_whatsapp where id = %s)) as a",
+            (numero_id, numero_id),
         )
     ).fetchone()
     return ligne["a"] if ligne else None
@@ -561,11 +575,194 @@ async def _abandonner(cx: Connexion, f: dict[str, Any], statut: str, motif: str)
 
 
 async def _reporter(cx: Connexion, f: dict[str, Any], a: datetime, motif: str | None) -> None:
+    """Plus tard, et depuis le début : les gestes déjà joués seront rejoués."""
     await cx.execute(
-        "update file_envoi set envoyer_apres = %s, verrou_jusqua = null, derniere_erreur = %s"
-        " where id = %s",
+        "update file_envoi set envoyer_apres = %s, verrou_jusqua = null, derniere_erreur = %s,"
+        " gestes = null where id = %s",
         (a, motif, f["id"]),
     )
+
+
+async def _prendre(cx: Connexion, numero_id: Any, maintenant: datetime) -> dict[str, Any] | None:
+    """La ligne à traiter : l'envoi déjà commencé de ce numéro s'il en a un (un seul à la fois,
+    règle 18), sinon le message dû le plus ancien. None : rien à faire maintenant."""
+    async with cx.transaction():
+        choix = (
+            " from file_envoi f join messages m on m.id = f.message_id"
+            " join conversations c on c.id = m.conversation_id where c.numero_id = %s"
+        )
+        en_cours = await (
+            await cx.execute(
+                "select f.id, f.message_id, f.essais, f.derniere_erreur, f.gestes,"
+                " f.envoyer_apres, f.verrou_jusqua" + choix + " and f.gestes is not null"
+                " limit 1 for update of f skip locked",
+                (numero_id,),
+            )
+        ).fetchone()
+        f: dict[str, Any] | None
+        if en_cours is not None:
+            verrouille = en_cours["verrou_jusqua"] and en_cours["verrou_jusqua"] >= maintenant
+            if verrouille or en_cours["envoyer_apres"] > maintenant + TOLERANCE:
+                return None  # son geste suivant n'est pas encore dû : aucun autre ne commence
+            f = en_cours
+        else:
+            f = await (
+                await cx.execute(
+                    "select f.id, f.message_id, f.essais, f.derniere_erreur, f.gestes"
+                    + choix
+                    + " and f.envoyer_apres <= %s"
+                    " and (f.verrou_jusqua is null or f.verrou_jusqua < %s)"
+                    " order by f.envoyer_apres limit 1 for update of f skip locked",
+                    (numero_id, maintenant + TOLERANCE, maintenant),
+                )
+            ).fetchone()
+            if f is None:
+                return None
+        await cx.execute(
+            "update file_envoi set verrou_jusqua = %s,"
+            " essais = essais + case when gestes is null then 1 else 0 end where id = %s",
+            (maintenant + VERROU, f["id"]),
+        )
+    return dict(f)
+
+
+async def _hors_ligne(
+    cx: Connexion, waha: Expediteur, n: dict[str, Any], maintenant: datetime
+) -> None:
+    """Règle 26 : hors ligne 10 à 60 s après un envoi, si aucun autre n'a commencé depuis."""
+    if n["hors_ligne_a"] is None or n["hors_ligne_a"] > maintenant + TOLERANCE:
+        return
+    await cx.execute("update numeros_whatsapp set hors_ligne_a = null where id = %s", (n["id"],))
+    try:
+        await waha.presence(str(n["session_waha"]), False)
+    except EchecWaha as e:
+        journal.info("présence hors ligne non jouée : %s", e)
+
+
+@dataclass(frozen=True)
+class _Envoi:
+    """Ce qu'il faut pour jouer les gestes d'un message et l'envoyer."""
+
+    f: dict[str, Any]
+    n: dict[str, Any]
+    message_id: Any
+    conversation_id: Any
+    texte: str
+    session: str
+    adresse: str
+    humain: bool
+    usage: str | None
+
+
+def _plan(suite: list[Any], maintenant: datetime) -> list[dict[str, str]]:
+    """Les gestes à des heures fixes : tirées une fois, elles ne bougent plus d'une étape à
+    l'autre."""
+    plan, a = [], maintenant
+    for geste in suite:
+        a += timedelta(seconds=geste.attendre_s)
+        plan.append({"action": geste.action, "a": a.isoformat()})
+    return plan
+
+
+async def _encore_permis(cx: Connexion, e: _Envoi) -> str | None:
+    """Juste avant l'envoi : le message n'a pas été retiré (STOP…), le client n'a pas dit STOP,
+    aucun humain n'a repris la conversation depuis le premier geste."""
+    ligne = await (
+        await cx.execute(
+            "select cl.stop, c.reprise_en_main,"
+            " exists (select 1 from file_envoi where id = %s) as en_file"
+            " from conversations c join clients cl on cl.id = c.client_id where c.id = %s",
+            (e.f["id"], e.conversation_id),
+        )
+    ).fetchone()
+    if ligne is None or not ligne["en_file"]:
+        return "retire"
+    if ligne["stop"] and e.usage != "excuse":
+        return "regle_44"
+    if ligne["reprise_en_main"] and not e.humain and e.usage != "excuse":
+        return "reprise_en_main"
+    return None
+
+
+async def _derouler(
+    cx: Connexion,
+    waha: Expediteur,
+    e: _Envoi,
+    plan: list[dict[str, str]],
+    maintenant: datetime,
+    attendre: Dormir,
+) -> Resultat:
+    """Joue les gestes dus (attente sur place de 2 s au plus), puis rend la place jusqu'au geste
+    suivant. Au geste « envoi », le message part ; « hors ligne » est noté sur le numéro."""
+    instant = maintenant
+    while plan:
+        a = datetime.fromisoformat(plan[0]["a"])
+        action = plan[0]["action"]
+        attente = (a - instant).total_seconds()
+        if action == "hors_ligne":
+            break
+        if attente > SUR_PLACE_S:
+            await cx.execute(
+                "update file_envoi set gestes = %s, envoyer_apres = %s, verrou_jusqua = null"
+                " where id = %s",
+                (Jsonb(plan), a, e.f["id"]),
+            )
+            return Resultat("en_cours", await _prochain(cx, e.n["id"]))
+        await attendre(attente)
+        instant = max(instant, a)
+        plan = plan[1:]
+        if action == "envoi":
+            return await _envoyer(cx, waha, e, plan, instant)
+        try:
+            match action:
+                case "vu":
+                    await waha.vu(e.session, e.adresse)
+                case "en_ligne":
+                    await waha.presence(e.session, True)
+                case "ecrit":
+                    await waha.ecrire(e.session, e.adresse, True)
+                case "pause_ecrit" | "arret_ecrit":
+                    await waha.ecrire(e.session, e.adresse, False)
+        except EchecWaha as erreur:  # un geste manqué n'empêche pas l'envoi
+            journal.info("geste %s non joué : %s", action, erreur)
+    # Plus de geste avant l'envoi (impossible : le plan finit par l'envoi) : on recommence.
+    await _reporter(cx, e.f, instant, None)
+    return Resultat("replanifie", await _prochain(cx, e.n["id"]))
+
+
+async def _envoyer(
+    cx: Connexion, waha: Expediteur, e: _Envoi, reste: list[dict[str, str]], instant: datetime
+) -> Resultat:
+    refus = await _encore_permis(cx, e)
+    if refus == "retire":
+        return Resultat("refuse", await _prochain(cx, e.n["id"]))
+    if refus is not None:
+        await _abandonner(cx, e.f, "echec", refus)
+        return Resultat("refuse", await _prochain(cx, e.n["id"]))
+    await cx.execute(
+        "update file_envoi set derniere_erreur = %s where id = %s", (ENVOI_COMMENCE, e.f["id"])
+    )
+    try:
+        ident = await waha.envoyer(e.session, e.adresse, e.texte)
+    except EchecWaha as erreur:
+        return await _echec_d_envoi(cx, waha, e.n, e.f, erreur, instant)
+    hors_ligne = next((datetime.fromisoformat(g["a"]) for g in reste), None)
+    async with cx.transaction():
+        await cx.execute(
+            "update messages set statut_envoi = 'envoye', envoye_le = %s, ref_externe = %s"
+            " where id = %s",
+            (instant, ident or None, e.message_id),
+        )
+        await cx.execute(
+            "update conversations set dernier_message_le = %s where id = %s",
+            (instant, e.conversation_id),
+        )
+        await cx.execute("delete from file_envoi where id = %s", (e.f["id"],))
+        # Hors ligne 10 à 60 s après, sauf si un autre envoi commence avant (26).
+        await cx.execute(
+            "update numeros_whatsapp set hors_ligne_a = %s where id = %s", (hors_ligne, e.n["id"])
+        )
+    return Resultat("envoye", await _prochain(cx, e.n["id"]), e.message_id)
 
 
 async def envoyer_suivant(
@@ -578,7 +775,9 @@ async def envoyer_suivant(
     alea: Alea | None = None,
     dormir: Dormir | None = None,
 ) -> Resultat:
-    """Envoie le message dû de ce numéro, s'il y en a un et si toutes les règles le permettent."""
+    """Joue l'étape due de ce numéro : commence l'envoi du message dû (si toutes les règles le
+    permettent), ou continue celui déjà commencé. Ne garde jamais sa place plus de quelques
+    secondes : « en_cours » dit à quelle heure revenir."""
     if not actif:
         return Resultat("inactif", await _prochain(cx, numero_id))
     alea = alea or random.SystemRandom()
@@ -587,27 +786,13 @@ async def envoyer_suivant(
         if dormir is not None and secondes > 0:
             await dormir(secondes)
 
-    async with cx.transaction():
-        f = await (
-            await cx.execute(
-                "select f.id, f.message_id, f.essais, f.derniere_erreur from file_envoi f"
-                " join messages m on m.id = f.message_id"
-                " join conversations c on c.id = m.conversation_id"
-                " where c.numero_id = %s and f.envoyer_apres <= %s"
-                " and (f.verrou_jusqua is null or f.verrou_jusqua < %s)"
-                " order by f.envoyer_apres limit 1 for update of f skip locked",
-                (numero_id, maintenant + timedelta(seconds=2), maintenant),
-            )
-        ).fetchone()
-        if f is None:
-            return Resultat("rien", await _prochain(cx, numero_id))
-        await cx.execute(
-            "update file_envoi set verrou_jusqua = %s, essais = essais + 1 where id = %s",
-            (maintenant + VERROU, f["id"]),
-        )
+    f = await _prendre(cx, numero_id, maintenant)
     n = await _numero(cx, numero_id)
     if n is None:
         return Resultat("rien")
+    if f is None:
+        await _hors_ligne(cx, waha, n, maintenant)
+        return Resultat("rien", await _prochain(cx, numero_id))
     if f["derniere_erreur"] == ENVOI_COMMENCE:
         # Le worker est tombé pendant l'envoi : peut-être parti. On ne renvoie jamais.
         await _abandonner(cx, f, "echec", "envoi interrompu")
@@ -631,9 +816,24 @@ async def envoyer_suivant(
     if message is None:
         return Resultat("rien")
     client = await _client(cx, message["client_id"], n["organisation_id"])
-    historique = await _historique(cx, message["conversation_id"], sauf_message=message["id"])
     usage, commande = lire_cle(message["cle_idempotence"])
     humain = message["auteur"] == "humain"
+    texte = str(message["contenu"] or "")
+    e = _Envoi(
+        f=f,
+        n=n,
+        message_id=message["id"],
+        conversation_id=message["conversation_id"],
+        texte=texte,
+        session=str(n["session_waha"]),
+        adresse=_adresse(client),
+        humain=humain,
+        usage=usage,
+    )
+    if f["gestes"] is not None:  # envoi déjà commencé : on reprend au geste dû
+        return await _derouler(cx, waha, e, list(f["gestes"]), maintenant, attendre)
+
+    historique = await _historique(cx, message["conversation_id"], sauf_message=message["id"])
     demande = _demande(
         historique,
         _fuseau(client["fuseau"]),
@@ -642,13 +842,16 @@ async def envoyer_suivant(
         usage=usage,
     )
     etat = await etat_numero(cx, n, maintenant, sauf_message=message["id"])
+    # Au moment d'envoyer, seuls comptent les envois faits ou dus : un message prévu plus tard
+    # se recalera lui-même à son heure (sinon deux messages en file se repoussent sans fin).
+    etat = replace(etat, envois=[x for x in etat.envois if x.le <= maintenant + TOLERANCE])
 
     # Toujours permis maintenant ? (bas des fourchettes : pas de nouveau tirage)
     creneau = prochain_creneau(etat, demande, maintenant, AleaMin())
     if creneau.a is None:
         await _reporter(cx, f, maintenant + timedelta(hours=1), creneau.motif)
         return Resultat("bloque", await _prochain(cx, numero_id))
-    if creneau.a > maintenant + timedelta(seconds=2):
+    if creneau.a > maintenant + TOLERANCE:
         nouveau = prochain_creneau(etat, demande, maintenant, alea)
         await _reporter(cx, f, nouveau.a or creneau.a, nouveau.motif)
         return Resultat("replanifie", await _prochain(cx, numero_id))
@@ -671,7 +874,6 @@ async def envoyer_suivant(
             client["stop"],
             maintenant,
         )
-    texte = str(message["contenu"] or "")
     problemes = verifier_texte(
         texte,
         client_a_repondu=any(m.auteur == "client" for m in historique),
@@ -694,59 +896,11 @@ async def envoyer_suivant(
         await _abandonner(cx, f, "echec", refus or (problemes[0] if problemes else "liste_noire"))
         return Resultat("refuse", await _prochain(cx, numero_id))
 
-    # Attitude humaine (21-26), puis l'envoi.
-    session, adresse = str(n["session_waha"]), _adresse(client)
-    suite = gestes(texte, demande.message_client_le, maintenant, alea)
-    hors_ligne = 0.0
-    ident = ""
-    for geste in suite:
-        if geste.action == "hors_ligne":
-            hors_ligne = geste.attendre_s
-            break
-        await attendre(geste.attendre_s)
-        if geste.action == "envoi":
-            await cx.execute(
-                "update file_envoi set derniere_erreur = %s where id = %s",
-                (ENVOI_COMMENCE, f["id"]),
-            )
-            try:
-                ident = await waha.envoyer(session, adresse, texte)
-            except EchecWaha as e:
-                return await _echec_d_envoi(cx, waha, n, f, e, maintenant)
-            continue
-        try:
-            match geste.action:
-                case "vu":
-                    await waha.vu(session, adresse)
-                case "en_ligne":
-                    await waha.presence(session, True)
-                case "ecrit":
-                    await waha.ecrire(session, adresse, True)
-                case "pause_ecrit" | "arret_ecrit":
-                    await waha.ecrire(session, adresse, False)
-        except EchecWaha as e:  # un geste manqué n'empêche pas l'envoi
-            journal.info("geste %s non joué : %s", geste.action, e)
-
-    async with cx.transaction():
-        await cx.execute(
-            "update messages set statut_envoi = 'envoye', envoye_le = %s, ref_externe = %s"
-            " where id = %s",
-            (maintenant, ident or None, message["id"]),
-        )
-        await cx.execute(
-            "update conversations set dernier_message_le = %s where id = %s",
-            (maintenant, message["conversation_id"]),
-        )
-        await cx.execute("delete from file_envoi where id = %s", (f["id"],))
-    prochain = await _prochain(cx, numero_id)
-    # Hors ligne 10 à 60 s après, sauf si le message suivant part avant (26).
-    if prochain is None or prochain > maintenant + timedelta(seconds=hors_ligne):
-        await attendre(hors_ligne)
-        try:
-            await waha.presence(session, False)
-        except EchecWaha as e:
-            journal.info("présence hors ligne non jouée : %s", e)
-    return Resultat("envoye", prochain, message["id"])
+    # Attitude humaine (21-26), puis l'envoi : un plan de gestes à heures fixes, joué par étapes.
+    # De nouveau en ligne : le « hors ligne » prévu après l'envoi précédent n'a plus lieu (26).
+    await cx.execute("update numeros_whatsapp set hors_ligne_a = null where id = %s", (n["id"],))
+    plan = _plan(gestes(texte, demande.message_client_le, maintenant, alea), maintenant)
+    return await _derouler(cx, waha, e, plan, maintenant, attendre)
 
 
 async def _echec_d_envoi(

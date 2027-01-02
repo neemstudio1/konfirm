@@ -60,7 +60,8 @@ class Env:
     def __init__(self, url: str) -> None:
         self.url = url
         self.waha = FauxExpediteur()
-        self.attentes: list[float] = []
+        self.attentes: list[float] = []  # attentes sur place (2 s au plus)
+        self.etapes: list[datetime] = []  # heures des passages d'un envoi
         with psycopg.connect(url, autocommit=True, row_factory=dict_row) as cx:
             uid = creer_compte(cx, "a@kola.ci")
             self.org = creer_organisation(cx, uid, "a@kola.ci")
@@ -173,9 +174,9 @@ class Env:
             )
         )
 
-    def envoyer(
-        self, maintenant: datetime, actif: bool = True, numero: Any = None
-    ) -> envoi.Resultat:
+    def etape(self, maintenant: datetime, actif: bool = True, numero: Any = None) -> envoi.Resultat:
+        """Un seul passage de la tâche d'envoi, comme le worker le fait."""
+
         async def dormir(secondes: float) -> None:
             self.attentes.append(secondes)  # horloge simulée : on n'attend jamais
 
@@ -190,6 +191,24 @@ class Env:
                 dormir=dormir,
             )
         )
+
+    def envoyer(
+        self, maintenant: datetime, actif: bool = True, numero: Any = None
+    ) -> envoi.Resultat:
+        """Tous les passages d'un envoi, chacun à l'heure de son étape (horloge simulée), puis
+        le « hors ligne » qui le suit s'il tombe avant le message suivant."""
+        r = self.etape(maintenant, actif, numero)
+        self.etapes = [maintenant]
+        while r.resultat == "en_cours" and r.prochain is not None:
+            self.etapes.append(r.prochain)
+            r = self.etape(r.prochain, actif, numero)
+        if r.resultat == "envoye":
+            ligne = self.lignes(
+                "select hors_ligne_a from numeros_whatsapp where id = %s", numero or self.numero
+            )[0]
+            if ligne["hors_ligne_a"] is not None and r.prochain == ligne["hors_ligne_a"]:
+                self.etape(ligne["hors_ligne_a"], actif, numero)
+        return r
 
     def heure_prevue(self, message_id: str) -> datetime:
         return self.lignes(
@@ -375,16 +394,48 @@ def test_envoi_avec_attitude_humaine(env: Env) -> None:
     assert env.waha.appels == ["en_ligne", "ecrit", "arret_ecrit", "envoi", "hors_ligne"]
     assert env.waha.envoyes == [("2250701000001@c.us", TEXTE)]
     msg = env.lignes("select statut_envoi, envoye_le, ref_externe from messages")[0]
-    assert msg["statut_envoi"] == "envoye" and msg["envoye_le"] == p.envoyer_apres
-    assert msg["ref_externe"] == "true_2250701000001@c.us_1"
+    assert msg["statut_envoi"] == "envoye" and msg["ref_externe"] == "true_2250701000001@c.us_1"
     assert env.lignes("select id from file_envoi") == []
     # « en train d'écrire… » 2 à 12 s, arrêt 0,3 à 1 s avant l'envoi, hors ligne 10 à 60 s après
-    frappe, arret, hors_ligne = env.attentes
-    assert 2 <= frappe <= 12 and 0.3 <= arret <= 1 and 10 <= hors_ligne <= 60
+    parti = msg["envoye_le"]
+    assert timedelta(seconds=2.3) <= parti - p.envoyer_apres <= timedelta(seconds=13)
+    assert r.prochain is not None
+    assert timedelta(seconds=10) <= r.prochain - parti <= timedelta(seconds=60)
+    # par étapes : la tâche revient à l'heure de chaque geste, sans jamais attendre plus de 2 s
+    # sur place (une réception ou un autre numéro ne reste pas bloqué derrière)
+    assert len(env.etapes) >= 2 and env.etapes[0] == p.envoyer_apres
+    assert env.attentes and all(a <= envoi.SUR_PLACE_S for a in env.attentes)
     # coches : livré puis lu ; un statut ne recule jamais
     for ack, attendu in ((2, "livre"), (3, "lu"), (2, "lu")):
         env.avec_cx(lambda cx, a=ack: envoi.noter_accuse(cx, env.numero, msg["ref_externe"], a))
         assert env.lignes("select statut_envoi from messages")[0]["statut_envoi"] == attendu
+
+
+def test_par_etapes_un_seul_envoi_a_la_fois_et_stop_pendant_la_frappe(env: Env) -> None:
+    premier, commande = env.client(1)
+    autre, sa_commande = env.client(2)
+    p = env.programmer(premier, commande, TEXTE)
+    texte = "Bonjour, ta commande de 15 000 F est reçue. Tu confirmes ?"
+    q = env.programmer(autre, sa_commande, texte)
+    assert p.envoyer_apres is not None and q.envoyer_apres is not None
+    # 1er passage : « en ligne, en train d'écrire… », puis la tâche rend sa place
+    r = env.etape(p.envoyer_apres)
+    assert r.resultat == "en_cours" and r.prochain is not None and r.prochain > p.envoyer_apres
+    assert env.waha.appels == ["en_ligne", "ecrit"]
+    # même dû, l'autre message ne commence pas tant que le premier n'est pas parti (règle 18)
+    env.executer(
+        "update file_envoi set envoyer_apres = %s where message_id = %s",
+        p.envoyer_apres,
+        q.message_id,
+    )
+    rien = env.etape(p.envoyer_apres + timedelta(seconds=1))
+    assert rien.resultat == "rien" and env.waha.appels == ["en_ligne", "ecrit"]
+    # le client dit STOP pendant la frappe : le message ne part pas
+    env.executer("update clients set stop = true where id = %s", premier)
+    fin = env.etape(r.prochain)
+    assert fin.resultat == "refuse" and env.waha.envoyes == []
+    statut = env.lignes("select statut_envoi from messages where id = %s", p.message_id)
+    assert statut == [{"statut_envoi": "echec"}]
 
 
 def test_coupure_reseau_pendant_l_envoi_aucun_doublon(env: Env) -> None:
@@ -495,7 +546,8 @@ def test_erreurs_463_475_plus_de_nouveaux_clients_sans_redemarrer(env: Env, code
     # un autre nouveau client attend la fin ; un client qui écrit reçoit sa réponse
     autre, sa_commande = env.client(2)
     texte = "Bonjour, ta commande est bien reçue. Tu confirmes ?"
-    nouvelle = env.programmer(autre, sa_commande, texte)
+    apres = env.etapes[-1] + timedelta(seconds=5)  # l'arrêt commence à l'heure de l'envoi
+    nouvelle = env.programmer(autre, sa_commande, texte, maintenant=apres)
     assert nouvelle.refus == "aucun_numero"  # le seul numéro n'a plus le droit d'écrire au nouveau
 
 

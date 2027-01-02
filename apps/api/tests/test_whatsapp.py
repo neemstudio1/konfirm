@@ -178,6 +178,19 @@ def test_connecter_un_numero_par_qr(env: Env, proprio: Any, kola: Any) -> None:
     assert env.waha.actualisees == [n["session_waha"]]
 
 
+def test_numero_beninois_a_10_chiffres_reconnu_au_scan(env: Env, proprio: Any, kola: Any) -> None:
+    # Saisi sans « + » ; WhatsApp annonce le même téléphone avec l'ancien numéro à 8 chiffres.
+    corps = {"boutique_id": str(kola), "libelle": "Haboo", "numero": "2290157000031"}
+    r = proprio.post("/whatsapp/numeros", corps)
+    assert r.status_code == 201
+    n = env.lignes("select numero, session_waha from numeros_whatsapp")[0]
+    assert n["numero"] == "+2290157000031"
+    env.waha.etats[n["session_waha"]] = EtatSession("WORKING", "22957000031:12@s.whatsapp.net")
+    connexion = proprio.get(f"/whatsapp/numeros/{r.json()['id']}/connexion").json()
+    assert connexion == {"etat": "connecte"}
+    assert env.waha.deconnectes == []
+
+
 def test_mauvais_telephone_scanne_coupe_et_signale(env: Env, proprio: Any, kola: Any) -> None:
     corps = {"boutique_id": str(kola), "libelle": "Kola CI", "numero": "+2250700000099"}
     r = proprio.post("/whatsapp/numeros", corps)

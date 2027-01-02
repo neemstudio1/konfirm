@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from konfirm_integrations.telephone import depuis_whatsapp
+
 
 class Refus(Exception):
     """Webhook refusé : signature absente ou fausse, ou corps illisible."""
@@ -25,14 +27,15 @@ def est_lid(adresse: str) -> bool:
 
 
 def telephone_de(adresse: str | None) -> str | None:
-    """Le téléphone E.164 d'une adresse @c.us ; None pour un @lid, un groupe ou autre chose."""
+    """Le téléphone E.164 d'une adresse @c.us ; None pour un @lid, un groupe ou autre chose.
+    Un numéro béninois à 8 chiffres (celui que WhatsApp garde) devient celui à 10 chiffres."""
     if not adresse:
         return None
     for suffixe in SUFFIXES_TELEPHONE:
         if adresse.endswith(suffixe):
             chiffres = adresse.removesuffix(suffixe).split(":")[0]
             if chiffres.isdigit() and 7 <= len(chiffres) <= 15 and chiffres[0] != "0":
-                return f"+{chiffres}"
+                return depuis_whatsapp(f"+{chiffres}")
     return None
 
 

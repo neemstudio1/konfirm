@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 import pytest
+from konfirm_integrations.telephone import pour_whatsapp
 from konfirm_integrations.whatsapp import Refus, lire_evenement, verifier_signature
 from konfirm_integrations.whatsapp.evenements import (
     AccuseReception,
@@ -37,6 +38,11 @@ def test_adresses_un_lid_n_est_jamais_un_telephone() -> None:
     assert telephone_de("2250707123456@c.us") == "+2250707123456"
     assert telephone_de("2250707123456@s.whatsapp.net") == "+2250707123456"
     assert telephone_de("2250707123456:12@s.whatsapp.net") == "+2250707123456"
+    # Bénin : WhatsApp garde l'ancien numéro à 8 chiffres ; Konfirm, celui à 10 chiffres
+    assert telephone_de("22957000031:12@s.whatsapp.net") == "+2290157000031"
+    assert telephone_de("2290157000031@c.us") == "+2290157000031"
+    assert pour_whatsapp("+2290157000031") == "22957000031"
+    assert pour_whatsapp("+2250707123456") == "2250707123456"
     for pas_un_tel in ("123456789@lid", "120363@g.us", "status@broadcast", "0707@c.us", "", None):
         assert telephone_de(pas_un_tel) is None
     assert est_lid("123456789@lid") and not est_lid("2250707123456@c.us")
