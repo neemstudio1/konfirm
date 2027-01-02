@@ -124,7 +124,8 @@ def creer_pool(url: str) -> AsyncConnectionPool[Connexion]:
     return AsyncConnectionPool(
         url,
         min_size=1,
-        max_size=10,
+        # Supabase n'accepte que 15 connexions, tous services confondus (voir konfirm_workers.bd).
+        max_size=4,
         open=False,
         connection_class=AsyncConnection[DictRow],
         kwargs={"row_factory": dict_row},

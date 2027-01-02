@@ -40,8 +40,10 @@ FILES = (
     File(FILE_FOND, places=2),
 )
 FILES_DU_FOND = (FILE_FOND, "default")
-# Connexions de la file : une par place, plus l'écoute de chaque file, plus 2 de marge.
-CONNEXIONS_FILE = sum(f.places for f in FILES) + len(FILES) + 2
+# Connexions de la file Procrastinate : l'écoute de chaque file, plus 2 pour prendre et clore les
+# tâches. Les tâches, elles, puisent dans leur propre stock (konfirm_workers.bd) : Supabase
+# n'accepte que 15 connexions, tous services confondus.
+CONNEXIONS_FILE = len(FILES) + 2
 
 
 def options(f: File) -> dict[str, object]:

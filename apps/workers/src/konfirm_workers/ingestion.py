@@ -24,7 +24,9 @@ import psycopg
 from konfirm_chiffres.devises import DEVISES_FCFA, en_francs
 from konfirm_integrations.shopify.commandes import CommandeIllisible, CommandeLue, lire_commande
 from konfirm_integrations.telephone import masquer, normaliser
-from psycopg.rows import DictRow, dict_row
+from psycopg.rows import DictRow
+
+from konfirm_workers.bd import connexion
 
 journal = logging.getLogger("konfirm.ingestion")
 
@@ -44,7 +46,7 @@ class CommandeEnConcurrence(Exception):
 async def ingerer_depuis_file(
     url_bd: str, webhook: int, boutique_id: str, sujet: str, commande: dict[str, Any]
 ) -> str:
-    async with await psycopg.AsyncConnection.connect(url_bd, row_factory=dict_row) as cx:
+    async with connexion(url_bd, autocommit=False) as cx:
         return await ingerer(cx, UUID(boutique_id), webhook, sujet, commande)
 
 

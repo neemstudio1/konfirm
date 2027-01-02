@@ -68,7 +68,7 @@ def test_trois_files_chacune_ses_places() -> None:
         {**commun, "queues": ["fond", "default"], "name": "worker-fond", "concurrency": 2,
          "fetch_job_polling_interval": 5.0},
     ]  # fmt: skip
-    assert CONNEXIONS_FILE == 15  # 10 places, 3 écoutes, 2 de marge
+    assert CONNEXIONS_FILE == 5  # 3 écoutes, 2 pour prendre et clore les tâches
 
 
 def test_relance_apres_panne_et_apres_arret_tout_seul(caplog: pytest.LogCaptureFixture) -> None:
