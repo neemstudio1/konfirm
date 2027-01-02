@@ -36,7 +36,7 @@ import psycopg
 from konfirm_api import alertes
 from konfirm_api.etat_numeros import etat_numero
 from konfirm_db.commandes import changer_statut
-from konfirm_integrations.telephone import masquer
+from konfirm_integrations.telephone import masquer, pour_whatsapp
 from konfirm_integrations.whatsapp import Limites
 from konfirm_integrations.whatsapp import reglages as R
 from konfirm_integrations.whatsapp.anti_blocage import (
@@ -196,7 +196,7 @@ def _adresse(client: dict[str, Any]) -> str:
     """À qui écrire : le @lid si WhatsApp nous l'a donné, sinon le téléphone (…@c.us)."""
     if client["wa_lid"]:
         return str(client["wa_lid"])
-    return f"{str(client['telephone']).lstrip('+')}@c.us"
+    return f"{pour_whatsapp(str(client['telephone']))}@c.us"  # Bénin : l'ancien numéro
 
 
 def _demande(

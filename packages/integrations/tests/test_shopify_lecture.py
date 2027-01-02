@@ -48,6 +48,10 @@ def test_telephone_e164() -> None:
     assert normaliser("07 07 12 34 56", ["CI"]) == "+2250707123456"
     assert normaliser("77 123 45 67", ["CI", "SN"]) == "+221771234567"
     assert normaliser("07 07 12 34 56", []) is None
+    # l'indicatif sans le « + » : on l'ajoute nous-mêmes
+    assert normaliser("2250707123456", ["CI"]) == "+2250707123456"
+    assert normaliser("229 01 57 00 00 31", ["CI"]) == "+2290157000031"
+    assert normaliser("221771234567") == "+221771234567"
     for faux in (None, "", "123", "abc", "+225 12"):
         assert normaliser(faux, ["CI"]) is None
 
