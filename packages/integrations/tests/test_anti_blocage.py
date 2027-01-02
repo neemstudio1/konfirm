@@ -15,6 +15,7 @@ from konfirm_integrations.whatsapp.anti_blocage import (
     Candidat,
     Demande,
     Envoi,
+    Geste,
     Indicateurs,
     MessageConv,
     Numero,
@@ -90,8 +91,10 @@ PDF = [
     (20, R.INACTIVITE_PALIER_INFERIEUR, timedelta(hours=72)),
     (21, R.VU_APRES_S, (2, 10)),
     (22, R.REPONSE_APRES_S, (3, 15)),
-    (23, (R.FRAPPE_MS_PAR_CARACTERE, R.FRAPPE_S), ((30, 50), (2, 12))),
-    (24, (R.PAUSE_FRAPPE_S, R.PART_PAUSE_FRAPPE), ((1, 3), (0.20, 0.30))),
+    # 23 et 24 : valeurs décidées le 2 janv. 2027 (plus lentes que le PDF, qui plafonnait à 12 s)
+    (23, (R.FRAPPE_MS_PAR_CARACTERE, R.FRAPPE_S), ((80, 130), (3, 45))),
+    (24, (R.MESSAGE_LONG, R.PAUSES_FRAPPE, R.PAUSE_FRAPPE_S), (150, (1, 3), (1, 3))),
+    (24, R.RELANCE_FRAPPE_S, (8, 12)),
     (25, R.ARRET_FRAPPE_S, (0.3, 1.0)),
     (26, R.HORS_LIGNE_APRES_S, (10, 60)),
     (27, (R.MESSAGES_AFFILEE_INCONNU, R.MESSAGES_AFFILEE_MAX), (1, 2)),
@@ -368,28 +371,55 @@ def test_regle_20_palier_inferieur_apres_72_h_sans_envoi() -> None:
 # --- 4. Attitude humaine -----------------------------------------------------------------------
 
 
+def _frappe(suite: list[Geste]) -> tuple[float, float]:
+    """(temps passé à écrire, temps des pauses), du premier « écrit » à l'envoi."""
+    debut = next(i for i, g in enumerate(suite) if g.action == "ecrit")
+    fin = next(i for i, g in enumerate(suite) if g.action == "envoi")
+    pauses = sum(
+        g.attendre_s for i, g in enumerate(suite[debut + 1 : fin], debut + 1)
+        if g.action == "ecrit" and suite[i - 1].action == "pause_ecrit"
+    )  # fmt: skip
+    total = sum(g.attendre_s for g in suite[debut + 1 : fin])
+    return total - pauses, pauses
+
+
 def test_regles_21_a_26_gestes_humains() -> None:
     court = gestes("Bonjour, ta commande est prête.", T0, T0, AleaMin())
     assert [g.action for g in court] == [
         "vu", "en_ligne", "ecrit", "arret_ecrit", "envoi", "hors_ligne",
     ]  # fmt: skip
     assert court[0].attendre_s == 2  # 21
-    assert court[3].attendre_s == 2  # 23 : 2 s au moins
+    assert court[3].attendre_s == 3  # 23 : 3 s au moins
     assert court[4].attendre_s == 0.3  # 25
     assert court[5].attendre_s == 10  # 26
+    # 23 : la frappe suit la longueur du message (80 ms par caractère au plus vite)
+    phrase = "Bonjour Awa, ta commande de 15 000 F est bien reçue. Tu confirmes la livraison ?"
+    assert _frappe(gestes(phrase, None, T0, AleaMin()))[0] == pytest.approx(len(phrase) * 0.08)
+    long = "Bonjour Awa, merci pour ta commande. " * 8  # 296 caractères
+    ecrit, pauses = _frappe(gestes(long, None, T0, AleaMin()))
+    assert ecrit == pytest.approx(len(long) * 0.08) and pauses == 1  # 24 : 1 pause de 1 s
+    # 45 s au plus, et 3 pauses de 3 s au pire pour un long message
     au_pire = gestes("x" * 390, T0, T0, AleaMax())
     assert au_pire[0].attendre_s == 10
-    frappe = sum(g.attendre_s for g in au_pire if g.action in ("pause_ecrit", "arret_ecrit"))
-    assert frappe == 12  # 23 : 12 s au plus
+    assert _frappe(au_pire) == (pytest.approx(45), 9)
+    assert [g.action for g in au_pire].count("pause_ecrit") == 3
     assert au_pire[-2].attendre_s == 1.0 and au_pire[-1].attendre_s == 60
-    # 24 : pause pendant la frappe d'un message long
-    pause = gestes("x" * 200, None, T0, AleaMin())
-    assert [g.action for g in pause] == [
-        "en_ligne", "ecrit", "arret_ecrit", "envoi", "hors_ligne",
-    ]  # fmt: skip
-    hesite = gestes("x" * 200, None, T0, AleaMax())
-    assert "pause_ecrit" in [g.action for g in hesite]
-    assert [g.attendre_s for g in hesite if g.action == "ecrit"][1] == 3
+    # 24 : les pauses tombent après une fin de phrase ou une virgule
+    avant_pause = []
+    ecrit_jusqua = 0.0
+    for g in gestes(long, None, T0, AleaMin()):
+        ecrit_jusqua += g.attendre_s if g.action in ("ecrit", "pause_ecrit", "arret_ecrit") else 0
+        if g.action == "pause_ecrit":
+            avant_pause.append(round(ecrit_jusqua / 0.08))
+    assert all(long[c - 2] in ".," for c in avant_pause)
+    # l'indicateur ne reste jamais plus de 12 s sans être relancé
+    for suite in (au_pire, gestes(long, None, T0, AleaMax())):
+        attente = 0.0
+        for g in suite:
+            if g.action in ("ecrit", "pause_ecrit", "arret_ecrit"):
+                assert g.attendre_s <= 12 + 1
+                attente = g.attendre_s
+        assert attente >= 0
 
 
 def test_regle_27_messages_d_affilee() -> None:

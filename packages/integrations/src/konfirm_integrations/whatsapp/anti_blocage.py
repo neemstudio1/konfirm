@@ -552,10 +552,26 @@ class Geste:
     attendre_s: float  # attente avant le geste
 
 
+def _coupures(texte: str, nombre: int) -> list[int]:
+    """Où s'arrêter d'écrire (règle 24) : après une fin de phrase ou une virgule, les plus proches
+    de parts égales du message ; à défaut, après un espace."""
+    candidats = [m.end() for m in re.finditer(r"[.!?…,;:]\s", texte)]
+    if len(candidats) < nombre:
+        candidats += [m.end() for m in re.finditer(r"\s", texte)]
+    choisis: list[int] = []
+    for k in range(1, nombre + 1):
+        cible = len(texte) * k / (nombre + 1)
+        libres = [c for c in candidats if c not in choisis and 0 < c < len(texte)]
+        choisis.append(min(libres, key=lambda c: abs(c - cible)) if libres else round(cible))
+    return sorted({c for c in choisis if 0 < c < len(texte)})
+
+
 def gestes(
     texte: str, message_client_le: datetime | None, maintenant: datetime, alea: Alea
 ) -> list[Geste]:
-    """La suite « vu, en ligne, en train d'écrire…, envoi, hors ligne » d'un message."""
+    """La suite « vu, en ligne, en train d'écrire…, envoi, hors ligne » d'un message. La frappe
+    suit la longueur du message (23), s'arrête aux fins de phrase d'un long message (24), et
+    l'indicateur est relancé pour ne pas s'éteindre pendant une longue frappe."""
     suite: list[Geste] = []
     if message_client_le is not None:  # 21 : « vu » 2 à 10 s après son message
         vu = message_client_le + timedelta(seconds=alea.uniform(*R.VU_APRES_S))
@@ -563,16 +579,23 @@ def gestes(
     suite.append(Geste("en_ligne", 0.0))  # 26 : en ligne seulement autour de l'envoi
     par_caractere = alea.uniform(*R.FRAPPE_MS_PAR_CARACTERE) / 1000
     frappe = min(max(len(texte) * par_caractere, R.FRAPPE_S[0]), R.FRAPPE_S[1])  # 23
+    coupures: list[int] = []
+    if len(texte) >= R.MESSAGE_LONG:  # 24 : 1 à 3 arrêts dans un long message
+        bas, haut = R.PAUSES_FRAPPE
+        coupures = _coupures(texte, min(haut, max(bas, round(alea.uniform(bas, haut)))))
+    bornes = [0, *coupures, max(len(texte), 1)]
+    relance = alea.uniform(*R.RELANCE_FRAPPE_S)
     suite.append(Geste("ecrit", 0.0))
-    if len(texte) >= R.MESSAGE_LONG and alea.random() < alea.uniform(*R.PART_PAUSE_FRAPPE):
-        moitie = frappe / 2  # 24 : une hésitation au milieu
-        suite += [
-            Geste("pause_ecrit", moitie),
-            Geste("ecrit", alea.uniform(*R.PAUSE_FRAPPE_S)),
-            Geste("arret_ecrit", frappe - moitie),
-        ]
-    else:
-        suite.append(Geste("arret_ecrit", frappe))
+    for k in range(len(bornes) - 1):
+        duree = frappe * (bornes[k + 1] - bornes[k]) / bornes[-1]
+        while duree > relance + 1:  # un long morceau : l'indicateur est relancé
+            suite.append(Geste("ecrit", relance))
+            duree -= relance
+        if k == len(bornes) - 2:
+            suite.append(Geste("arret_ecrit", duree))
+        else:
+            suite.append(Geste("pause_ecrit", duree))
+            suite.append(Geste("ecrit", alea.uniform(*R.PAUSE_FRAPPE_S)))
     suite.append(Geste("envoi", alea.uniform(*R.ARRET_FRAPPE_S)))  # 25
     suite.append(Geste("hors_ligne", alea.uniform(*R.HORS_LIGNE_APRES_S)))  # 26
     return suite
