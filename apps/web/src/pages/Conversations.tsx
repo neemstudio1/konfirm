@@ -359,15 +359,20 @@ function Conversation({ id, onChange }: { id: string; onChange: () => void }) {
                   void repondre(brouillon)
                 }}
               >
+                {/* Une seule ligne : un long texte défile dedans. Pas de limite de longueur. */}
                 <input
                   value={brouillon}
                   onChange={(e) => setBrouillon(e.target.value)}
                   placeholder="Écrire au client sur WhatsApp…"
                   aria-label="Message"
-                  maxLength={1000}
-                  className="h-11 flex-1 rounded-[10px] border border-line bg-surface px-3 text-[13px] outline-none focus:border-brand"
+                  className="h-11 min-w-0 flex-1 rounded-[10px] border border-line bg-surface px-3 text-[13px] outline-none focus:border-brand"
                 />
-                <Button variant="primary" className="h-11" type="submit" disabled={enCours}>
+                <Button
+                  variant="primary"
+                  className="h-11 shrink-0"
+                  type="submit"
+                  disabled={enCours}
+                >
                   <Send size={15} />
                   Envoyer
                 </Button>

@@ -503,14 +503,16 @@ def verifier_texte(
     client_a_repondu: bool,
     domaines_boutique: Iterable[str] = (),
     envoyes_24h: Iterable[str] = (),
+    humain: bool = False,
 ) -> list[str]:
-    """Les règles de contenu que ce texte ne respecte pas (liste vide : il peut partir)."""
+    """Les règles de contenu que ce texte ne respecte pas (liste vide : il peut partir). Un humain
+    écrit aussi long qu'il veut : la règle 28 (longueur, nombre de phrases) vise le chatbot."""
     problemes: list[str] = []
     propre = texte.strip()
-    if not propre or len(propre) > R.LONGUEUR_MAX:
+    if not propre or (not humain and len(propre) > R.LONGUEUR_MAX):
         problemes.append("regle_28_longueur")
     phrases = [p for p in _PHRASE.findall(propre) if p.strip(" .!?…")]
-    if len(phrases) > R.PHRASES_MAX:
+    if not humain and len(phrases) > R.PHRASES_MAX:
         problemes.append("regle_28_phrases")
     if normaliser_texte(propre) in {normaliser_texte(e) for e in envoyes_24h}:
         problemes.append("regle_29")

@@ -159,7 +159,8 @@ async def fiche(conversation_id: UUID, membre: Voir, cx: Bd) -> dict[str, Any]:
 
 
 class Reponse(BaseModel):
-    texte: str = Field(min_length=1, max_length=1000)
+    # Pas de limite à nous : seulement celle de WhatsApp lui-même (65 536 caractères).
+    texte: str = Field(min_length=1, max_length=65536)
 
 
 @routeur.post("/conversations/{conversation_id}/messages", status_code=status.HTTP_202_ACCEPTED)
@@ -179,7 +180,9 @@ async def repondre(
             "Le numéro de cette conversation a été supprimé : elle se lit seulement",
         )
     texte = corps.texte.strip()
-    problemes = verifier_texte(texte, c["client_a_ecrit"], [c["domaine_shopify"]])
+    if not texte:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Écris un message")
+    problemes = verifier_texte(texte, c["client_a_ecrit"], [c["domaine_shopify"]], humain=True)
     if problemes:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, CONTENU.get(problemes[0], problemes[0])

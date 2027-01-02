@@ -583,6 +583,26 @@ describe('conversations et cloche', () => {
     }
   })
 
+  test('un long message, sans limite de caractères, part avec Entrée', async () => {
+    const envois: unknown[] = []
+    const api: Api = async <T,>(
+      chemin: string,
+      options?: { methode?: string; corps?: unknown },
+    ) => {
+      if (chemin.endsWith('/messages') && options?.methode === 'POST') envois.push(options.corps)
+      return (REPONSES[chemin] ?? []) as T
+    }
+    ouvrir('/conversations', { droits: AVEC_COMMANDES, api })
+    expect(await screen.findByText('TRANSCRIPTION AUTOMATIQUE')).toBeTruthy()
+    const zone = screen.getByLabelText('Message') as HTMLInputElement
+    expect(zone.tagName).toBe('INPUT') // une seule ligne : le texte défile dedans
+    expect(zone.maxLength).toBe(-1) // aucune limite de caractères
+    const long = 'Bonjour Awa, ta commande est prête. '.repeat(40)
+    fireEvent.change(zone, { target: { value: long } })
+    fireEvent.click(screen.getByRole('button', { name: /Envoyer/ }))
+    await waitFor(() => expect(envois).toEqual([{ texte: long.trim() }]))
+  })
+
   test('sans le droit de gérer : on lit, on n’écrit pas', async () => {
     ouvrir('/conversations', { droits: ['commandes.voir'] })
     expect(await screen.findByText('TRANSCRIPTION AUTOMATIQUE')).toBeTruthy()

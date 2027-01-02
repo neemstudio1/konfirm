@@ -475,6 +475,7 @@ async def programmer(
             domaines_boutique=[n["domaine_shopify"]],
             # règle 29 : pour les messages automatiques (un humain peut écrire « Merci »)
             envoyes_24h=[] if humain else await textes_24h(cx, n["organisation_id"], maintenant),
+            humain=humain,
         )
         if refus == "regle_9" and commande_id is not None:
             await a_traiter(cx, n["organisation_id"], commande_id, conversation_id, "regle_9")
@@ -881,6 +882,7 @@ async def envoyer_suivant(
         envoyes_24h=[]
         if humain
         else [t for t in await textes_24h(cx, n["organisation_id"], maintenant) if t != texte],
+        humain=humain,
     )
     if refus is None and message["reprise_en_main"] and not humain and usage != "excuse":
         refus = "reprise_en_main"  # un humain a repris la conversation : l'agent se tait

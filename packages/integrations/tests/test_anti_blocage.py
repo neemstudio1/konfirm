@@ -441,6 +441,10 @@ def test_regles_28_a_35_contenu() -> None:
     assert verifier_texte(bon, client_a_repondu=False) == []
     assert "regle_28_longueur" in verifier_texte("a" * 400, True)
     assert "regle_28_phrases" in verifier_texte("Un. Deux. Trois. Quatre.", True)
+    # un humain écrit aussi long qu'il veut : la règle 28 vise le chatbot
+    assert verifier_texte("a" * 2000, True, humain=True) == []
+    assert verifier_texte("Un. Deux. Trois. Quatre.", True, humain=True) == []
+    assert "regle_28_longueur" in verifier_texte("   ", True, humain=True)
     assert verifier_texte(bon, False, envoyes_24h=["bonjour awa,  ta commande de 12 500 F est"
                                                    " bien reçue. Tu confirmes la livraison"
                                                    " demain ?"]) == ["regle_29"]  # fmt: skip

@@ -122,11 +122,19 @@ def test_reponse_humaine_par_la_file_anti_blocage(env: Env, proprio: Any) -> Non
     # règles de contenu vérifiées tout de suite, en clair
     trop = proprio.post(f"/conversations/{env.conversation}/messages", {"texte": "PROMO GRATUITE."})
     assert trop.status_code == 422 and "spam" in trop.json()["detail"]
+    # un long message écrit par un humain passe : pas de limite de longueur pour lui
+    long = "Bonjour Awa. " * 100  # 1 300 caractères, 100 phrases
+    assert (
+        proprio.post(f"/conversations/{env.conversation}/messages", {"texte": long}).status_code
+        == 202
+    )
+    vide = proprio.post(f"/conversations/{env.conversation}/messages", {"texte": "   "})
+    assert vide.status_code == 422 and vide.json()["detail"] == "Écris un message"
     # STOP : plus personne n'écrit à ce client
     env.d.un("update clients set stop = true where id = %s returning id", env.client)
     stop = proprio.post(f"/conversations/{env.conversation}/messages", {"texte": "Pardon."})
     assert stop.status_code == 409
-    assert len(env.deposees) == 1
+    assert len(env.deposees) == 2
     # numéro supprimé : la conversation se lit encore, mais on n'y répond plus
     env.d.un("update clients set stop = false where id = %s returning id", env.client)
     env.d.un("update numeros_whatsapp set statut = 'supprime', supprime_le = now() returning id")
@@ -134,7 +142,7 @@ def test_reponse_humaine_par_la_file_anti_blocage(env: Env, proprio: Any) -> Non
     assert fiche["conversation"]["numero_supprime"] and len(fiche["messages"]) == 3
     ferme = proprio.post(f"/conversations/{env.conversation}/messages", {"texte": "Bonjour."})
     assert ferme.status_code == 409 and "supprimé" in ferme.json()["detail"]
-    assert len(env.deposees) == 1
+    assert len(env.deposees) == 2
     assert alerte  # l'alerte se règle quand le worker a mis la réponse en file (worker)
 
 
