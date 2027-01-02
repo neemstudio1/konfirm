@@ -571,10 +571,13 @@ describe('conversations et cloche', () => {
     try {
       ouvrir('/conversations', { droits: AVEC_COMMANDES })
       expect(await screen.findByText('TRANSCRIPTION AUTOMATIQUE')).toBeTruthy()
+      // un message commencé ici ne suit pas dans l'autre conversation
+      fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Bonjour Awa' } })
       fireEvent.click(screen.getByText('Bruno Mba'))
       expect(await screen.findByText('Bonsoir, c’est pour la montre')).toBeTruthy()
       expect(screen.getByRole('heading', { name: 'Conversations' })).toBeTruthy()
       expect(screen.getByText('Aucune commande en cours pour ce client.')).toBeTruthy()
+      expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('')
     } finally {
       Element.prototype.scrollIntoView = avant
     }
