@@ -12,16 +12,46 @@ import contextlib
 import logging
 import signal
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 import procrastinate
+from konfirm_api.file import FILE_ENVOI, FILE_FOND, FILE_RECEPTION
 
 journal = logging.getLogger("konfirm.worker")
 
 ATTENTE_S = 15.0
-# Tâches menées en même temps. Un envoi « écrit » pendant des secondes (règles 21-26) : la
-# réception d'un client ne doit jamais attendre derrière. Les envois d'un même numéro restent un
-# par un (verrou « envoi:<numéro> »), les messages d'un même client aussi (verrou dans whatsapp).
-CONCURRENCE = 4
+
+
+@dataclass(frozen=True)
+class File:
+    nom: str
+    places: int  # tâches menées en même temps dans cette file
+    releve_s: float = 5.0  # sans avis de la base, on regarde s'il y a du travail à ce rythme
+
+
+# Une file par sorte de travail, chacune avec ses places : un gros travail dans l'une ne fait
+# jamais attendre les autres. Les envois d'un même numéro restent un par un (verrou
+# « envoi:<numéro> »), les messages d'un même client aussi (verrou dans whatsapp). L'envoi se joue
+# par étapes de quelques secondes (vu, en train d'écrire…) : sa file est relevée chaque seconde.
+# « default » : les tâches déposées avant les trois files, traitées avec le fond.
+FILES = (
+    File(FILE_RECEPTION, places=4),
+    File(FILE_ENVOI, places=4, releve_s=1.0),
+    File(FILE_FOND, places=2),
+)
+FILES_DU_FOND = (FILE_FOND, "default")
+# Connexions de la file : une par place, plus l'écoute de chaque file, plus 2 de marge.
+CONNEXIONS_FILE = sum(f.places for f in FILES) + len(FILES) + 2
+
+
+def options(f: File) -> dict[str, object]:
+    return {
+        "queues": list(FILES_DU_FOND) if f.nom == FILE_FOND else [f.nom],
+        "name": f"worker-{f.nom}",
+        "concurrency": f.places,
+        "fetch_job_polling_interval": f.releve_s,
+        "install_signal_handlers": False,
+    }
 
 
 async def tourner(
@@ -34,20 +64,28 @@ async def tourner(
         cause = "arrêt inattendu"
         try:
             async with app.open_async():
-                travail = asyncio.ensure_future(
-                    app.run_worker_async(install_signal_handlers=False, concurrency=CONCURRENCE)
-                )
+                travaux = [
+                    asyncio.ensure_future(app.run_worker_async(**options(f)))  # type: ignore[arg-type]
+                    for f in FILES
+                ]
                 fin = asyncio.ensure_future(arret.wait())
                 try:
-                    await asyncio.wait({travail, fin}, return_when=asyncio.FIRST_COMPLETED)
+                    await asyncio.wait({*travaux, fin}, return_when=asyncio.FIRST_COMPLETED)
                 finally:
                     fin.cancel()
-                if not travail.done():  # arrêt demandé : Procrastinate finit les tâches en cours
-                    travail.cancel()
+                # Arrêt demandé, ou une file tombée : on arrête les autres (Procrastinate finit
+                # les tâches en cours), puis on relance tout ensemble.
+                for travail in travaux:
+                    if not travail.done():
+                        travail.cancel()
+                for travail in travaux:
                     with contextlib.suppress(asyncio.CancelledError):
                         await travail
+                if arret.is_set():
                     return
-                travail.result()  # remonte l'erreur du worker, s'il y en a une
+                for travail in travaux:
+                    if not travail.cancelled():
+                        travail.result()  # remonte l'erreur d'une file, s'il y en a une
         except Exception as erreur:  # toute panne doit relancer, pas tuer le worker
             cause = type(erreur).__name__
         if arret.is_set():

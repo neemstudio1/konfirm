@@ -1,6 +1,13 @@
 """File de tâches Procrastinate (schéma Postgres « taches »), partagée par l'API et le worker.
 
 L'API dépose les tâches (webhooks reçus) et répond tout de suite ; le worker les exécute.
+
+Trois files séparées, chacune avec ses places : un gros travail dans l'une ne fait jamais
+attendre les autres.
+- « reception » : ce qui doit s'afficher tout de suite (message d'un client, commande Shopify,
+  réponse d'un humain à mettre en file).
+- « envoi » : les envois WhatsApp, par étapes courtes (vu, en train d'écrire…, envoi).
+- « fond » : le reste (import de l'historique, surveillance des numéros).
 """
 
 import logging
@@ -16,6 +23,18 @@ IMPORTER_HISTORIQUE = "importer_historique"
 RECEVOIR_WHATSAPP = "recevoir_whatsapp"
 ENVOYER_WHATSAPP = "envoyer_whatsapp"
 REPONDRE_HUMAIN = "repondre_humain"
+
+FILE_RECEPTION = "reception"
+FILE_ENVOI = "envoi"
+FILE_FOND = "fond"
+# La file de chaque tâche déposée par nom (l'API ne connaît pas les tâches du worker).
+FILE_DE = {
+    INGERER_COMMANDE: FILE_RECEPTION,
+    RECEVOIR_WHATSAPP: FILE_RECEPTION,
+    REPONDRE_HUMAIN: FILE_RECEPTION,
+    ENVOYER_WHATSAPP: FILE_ENVOI,
+    IMPORTER_HISTORIQUE: FILE_FOND,
+}
 
 
 async def choisir_schema(connexion: psycopg.AsyncConnection[Any]) -> None:

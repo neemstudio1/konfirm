@@ -419,7 +419,8 @@ create table numeros_whatsapp (                          -- J08 : un numéro app
   chauffe_depuis timestamptz,                              -- J09 : âge du numéro (règles 1-3), remis à zéro règle 55
   palier smallint not null default 0,                      -- J09 : palier de chauffe atteint (0 à 7, 0014)
   palier_le timestamptz,                                   -- J09 : dernier changement de palier (règles 5 et 20)
-  supprime_le timestamptz                                  -- 0015 : supprimé, ses conversations restent
+  supprime_le timestamptz,                                 -- 0015 : supprimé, ses conversations restent
+  hors_ligne_a timestamptz                                 -- 0016 : « hors ligne » prévu après un envoi (règle 26)
 );
 create unique index numeros_whatsapp_un_actif on numeros_whatsapp (boutique_id, numero)
   where statut <> 'supprime';                              -- 0015 : le même numéro se rajoute après suppression
@@ -455,7 +456,8 @@ create table file_envoi (                                -- J09 : numéro et org
   envoyer_apres timestamptz not null,                      -- heure prévue (cadence, 8 h-21 h heure du client)
   essais int not null default 0,
   verrou_jusqua timestamptz,                               -- pris par un worker
-  derniere_erreur text                                     -- sans téléphone ni secret
+  derniere_erreur text,                                    -- sans téléphone ni secret
+  gestes jsonb                                             -- 0016 : gestes restants à heures fixes (envoi par étapes)
 );
 create table restrictions_numero (                       -- J09 : journal des arrêts d'un numéro (règles 51-55, WAHA)
   id uuid primary key default gen_random_uuid(),

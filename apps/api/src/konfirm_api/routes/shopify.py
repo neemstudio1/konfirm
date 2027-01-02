@@ -40,7 +40,7 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, Field
 
 from konfirm_api.config import lire_config
-from konfirm_api.file import IMPORTER_HISTORIQUE, INGERER_COMMANDE
+from konfirm_api.file import FILE_DE, FILE_FOND, IMPORTER_HISTORIQUE, INGERER_COMMANDE
 from konfirm_api.securite import Connexion, Membre, bd, exige_droit, pool_bd
 
 journal = logging.getLogger("konfirm.shopify")
@@ -101,7 +101,9 @@ def deposer(request: Request) -> Deposer:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "File de tâches non configurée")
 
     async def mettre(tache: str, arguments: dict[str, Any]) -> None:
-        await file.configure_task(tache).defer_async(**arguments)
+        await file.configure_task(tache, queue=FILE_DE.get(tache, FILE_FOND)).defer_async(
+            **arguments
+        )
 
     return mettre
 
